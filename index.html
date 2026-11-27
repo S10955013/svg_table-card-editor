@@ -1,0 +1,2712 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>桌牌自動編輯器 — A4 雙面對折桌牌製作工具</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+
+  <!-- Google Fonts: Inter, Noto Serif TC, Noto Sans TC -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&family=Noto+Serif+TC:wght@400;600;700&display=swap" rel="stylesheet">
+
+  <!-- PDF Export Libraries: html2canvas 1.4.1 & jsPDF 2.5.1 -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', '"Noto Sans TC"', 'sans-serif'],
+          }
+        }
+      }
+    }
+  </script>
+
+  <style>
+    /* =========================================================
+       Base & UI Utilities
+       ========================================================= */
+    body {
+      font-family: 'Inter', 'Noto Sans TC', sans-serif;
+      background-color: #f1f5f9;
+      color: #0f172a;
+      overflow-x: hidden;
+    }
+
+    /* Custom subtle scrollbars */
+    ::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #cbd5e1;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #94a3b8;
+    }
+
+    /* =========================================================
+       Font Families for Name Cards
+       ========================================================= */
+    .card-font-serif {
+      font-family: "Times New Roman", "Noto Serif TC", Georgia, serif;
+    }
+    .card-font-sans {
+      font-family: Arial, "Noto Sans TC", "Helvetica Neue", sans-serif;
+    }
+    .card-font-hei {
+      font-family: "Noto Sans TC", "Microsoft JhengHei", "微軟正黑體", sans-serif;
+    }
+    .card-font-ming {
+      font-family: "Noto Serif TC", "PMingLiU", "新細明體", serif;
+    }
+    .card-font-kai {
+      font-family: "DFKai-SB", "BiauKai", "標楷體", "Noto Serif TC", serif;
+    }
+
+    /* =========================================================
+       Exact 1:1 Physical A4 & Card Dimensions (mm)
+       ========================================================= */
+    .a4-page {
+      background: #ffffff;
+      box-sizing: border-box;
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      user-select: none;
+    }
+
+    .a4-page.portrait {
+      width: 210mm;
+      height: 297mm;
+    }
+
+    .a4-page.landscape {
+      width: 297mm;
+      height: 210mm;
+    }
+
+    .a4-cards-grid {
+      display: grid;
+      align-items: center;
+      justify-content: center;
+      justify-items: center;
+      align-content: center;
+    }
+
+    /* Single Tent Card Container (dimensions set dynamically in mm for 1:1 accuracy) */
+    .tent-card {
+      box-sizing: border-box;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      background: #ffffff;
+      cursor: pointer;
+      transition: box-shadow 0.15s ease;
+    }
+
+    /* Screen-only hover & selection states */
+    @media screen {
+      .a4-page-wrapper {
+        position: relative;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+      }
+      .a4-page {
+        box-shadow: 0 12px 32px -4px rgba(15, 23, 42, 0.14), 0 4px 12px -2px rgba(15, 23, 42, 0.08);
+        border-radius: 2px;
+      }
+      .tent-card:hover::after {
+        content: "";
+        position: absolute;
+        inset: -3px;
+        border: 2px dashed #6366f1;
+        border-radius: 4px;
+        pointer-events: none;
+        z-index: 20;
+      }
+      .tent-card.selected::after {
+        content: "";
+        position: absolute;
+        inset: -4px;
+        border: 2.5px solid #4f46e5;
+        box-shadow: 0 0 0 4px rgba(79, 70, 229, 0.16);
+        border-radius: 4px;
+        pointer-events: none;
+        z-index: 20;
+      }
+    }
+
+    /* Individual Card Face: dimensions set dynamically in mm */
+    .card-face {
+      width: 100%;
+      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      text-align: center;
+      overflow: hidden;
+      position: relative;
+    }
+
+    /* Text container occupies remaining space below the fixed-position logo */
+    .card-text-area {
+      flex: 1;
+      min-height: 0;
+      width: 100%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+
+    /* Top face rotated 180 degrees for double-sided tent folding */
+    .card-face-top {
+      transform: rotate(180deg);
+    }
+
+    .card-logo-img {
+      display: block;
+      object-fit: contain;
+      max-width: 90%;
+      flex-shrink: 0;
+    }
+
+    .card-name {
+      font-weight: 700;
+      margin: 0;
+      word-break: break-word;
+      max-width: 100%;
+    }
+
+    .card-title {
+      font-weight: 400;
+      margin: 0;
+      white-space: pre-line;
+      word-break: break-word;
+      max-width: 100%;
+    }
+
+    /* =========================================================
+       Border & Fold Line Styles
+       ========================================================= */
+    /* Style 1: Solid outer border + Solid fold line */
+    .tent-card.border-solid-solid {
+      border: 0.35mm solid #0f172a;
+    }
+    .tent-card.border-solid-solid .card-face-top {
+      border-top: 0.35mm solid #0f172a; /* Since top face is rotated 180deg, border-top sits at the middle fold */
+    }
+
+    /* Style 2: Solid outer border + Dashed fold line */
+    .tent-card.border-solid-dashed {
+      border: 0.35mm solid #0f172a;
+    }
+    .tent-card.border-solid-dashed .card-face-top {
+      border-top: 0.35mm dashed #64748b;
+    }
+
+    /* Style 3: Crop marks only (no full box border) */
+    .tent-card.border-crop-marks {
+      border: none;
+    }
+    .crop-mark-layer {
+      display: none;
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      z-index: 10;
+    }
+    .tent-card.border-crop-marks .crop-mark-layer {
+      display: block;
+    }
+    .cm {
+      position: absolute;
+      border-color: #334155;
+      border-style: solid;
+      border-width: 0;
+    }
+    /* 4 Corner L-marks */
+    .cm-tl { top: 0; left: 0; width: 5mm; height: 5mm; border-top-width: 0.35mm; border-left-width: 0.35mm; }
+    .cm-tr { top: 0; right: 0; width: 5mm; height: 5mm; border-top-width: 0.35mm; border-right-width: 0.35mm; }
+    .cm-bl { bottom: 0; left: 0; width: 5mm; height: 5mm; border-bottom-width: 0.35mm; border-left-width: 0.35mm; }
+    .cm-br { bottom: 0; right: 0; width: 5mm; height: 5mm; border-bottom-width: 0.35mm; border-right-width: 0.35mm; }
+    /* Center fold ticks on left & right (always centered at 50% regardless of card height) */
+    .cm-ml { top: 50%; left: 0; width: 4mm; height: 0; border-top-width: 0.35mm; border-top-style: dashed; }
+    .cm-mr { top: 50%; right: 0; width: 4mm; height: 0; border-top-width: 0.35mm; border-top-style: dashed; }
+
+    /* =========================================================
+       Off-screen PDF Export Staging Container (1:1 Unscaled)
+       ========================================================= */
+    #pdf-export-stage {
+      position: fixed;
+      left: -99999px;
+      top: 0;
+      z-index: -1000;
+      pointer-events: none;
+      background: #ffffff;
+    }
+
+    /* =========================================================
+       Print / Vector Save-as-PDF Styles
+       ========================================================= */
+    @media print {
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        width: auto !important;
+        height: auto !important;
+        overflow: visible !important;
+      }
+
+      .no-print {
+        display: none !important;
+      }
+
+      #preview-workspace {
+        display: block !important;
+        position: static !important;
+        overflow: visible !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        background: #ffffff !important;
+        height: auto !important;
+      }
+
+      #pages-container {
+        display: block !important;
+        gap: 0 !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+
+      .a4-page-wrapper {
+        display: block !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        width: auto !important;
+        height: auto !important;
+        page-break-after: always;
+        break-after: page;
+      }
+
+      .a4-page-wrapper:last-child {
+        page-break-after: auto;
+        break-after: auto;
+      }
+
+      .a4-page-scale-box {
+        width: auto !important;
+        height: auto !important;
+        transform: none !important;
+        margin: 0 !important;
+      }
+
+      .a4-page {
+        transform: none !important;
+        box-shadow: none !important;
+        border-radius: 0 !important;
+        margin: 0 !important;
+      }
+
+      .tent-card::after {
+        display: none !important;
+      }
+    }
+  </style>
+
+  <!-- Dynamic @page orientation style updated via JS -->
+  <style id="dynamic-print-style">
+    @page { size: A4 portrait; margin: 0; }
+  </style>
+</head>
+<body class="h-screen flex flex-col overflow-hidden bg-slate-100 text-slate-800">
+
+  <!-- =========================================================
+       Top Navigation / Action Header
+       ========================================================= -->
+  <header class="no-print h-14 bg-white border-b border-slate-200 px-4 flex items-center justify-between gap-3 shrink-0 z-30 shadow-sm">
+    <div class="flex items-center gap-3 min-w-0">
+      <!-- Mobile sidebar toggle -->
+      <button id="btn-mobile-sidebar" type="button" class="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100" title="開啟設定面板">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/>
+        </svg>
+      </button>
+      <div class="w-8 h-8 rounded-lg bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-sm">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0H5m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h6m-6 4h6m-6 4h4"/>
+        </svg>
+      </div>
+      <div class="min-w-0">
+        <h1 class="text-base font-bold text-slate-900 truncate leading-tight">桌牌自動編輯器</h1>
+        <p id="header-size-subtitle" class="text-[11px] text-slate-500 truncate hidden sm:block">A4 雙面對折桌牌（單面精準 13.0 × 7.8 公分）</p>
+      </div>
+    </div>
+
+    <!-- Right Action Buttons -->
+    <div class="flex items-center gap-2 shrink-0">
+      <div class="hidden xl:flex items-center gap-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-1.5 rounded-lg">
+        <svg class="w-4 h-4 shrink-0 text-amber-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+        </svg>
+        <span id="header-print-tip">列印時請選擇「實際大小 / 100% 不縮放」以維持 13.0 × 7.8 cm</span>
+      </div>
+
+      <button id="btn-vector-print" type="button" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs sm:text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-50 hover:border-slate-400 transition shadow-sm">
+        <svg class="w-4 h-4 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z"/>
+        </svg>
+        <span class="hidden sm:inline">向量列印 / 另存 PDF</span>
+        <span class="sm:hidden">列印</span>
+      </button>
+
+      <button id="btn-export-pdf" type="button" class="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs sm:text-sm font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 active:bg-indigo-800 transition shadow-sm">
+        <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+        </svg>
+        <span>匯出 PDF 檔</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- =========================================================
+       Main Split-Pane Workspace
+       ========================================================= -->
+  <div class="flex-1 flex min-h-0 relative overflow-hidden">
+
+    <!-- Mobile Backdrop -->
+    <div id="mobile-sidebar-backdrop" class="no-print fixed inset-0 bg-slate-900/40 z-30 hidden lg:hidden"></div>
+
+    <!-- =======================================================
+         LEFT SIDEBAR: Controls (Logo, List, Style)
+         ======================================================= -->
+    <aside id="left-sidebar" class="no-print fixed lg:static inset-y-0 left-0 z-40 w-[360px] sm:w-[400px] max-w-[92vw] bg-white border-r border-slate-200 flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out shadow-xl lg:shadow-none">
+
+      <!-- Sidebar Top Section Switcher -->
+      <div class="flex border-b border-slate-200 bg-slate-50/80 px-2 pt-2 gap-1 shrink-0">
+        <button data-section="logo" class="sidebar-tab flex-1 py-2.5 px-2 text-xs font-semibold rounded-t-lg border-b-2 transition flex items-center justify-center gap-1.5 border-indigo-600 text-indigo-700 bg-white">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/>
+          </svg>
+          1. Logo 裁切
+        </button>
+        <button data-section="list" class="sidebar-tab flex-1 py-2.5 px-2 text-xs font-semibold rounded-t-lg border-b-2 transition flex items-center justify-center gap-1.5 border-transparent text-slate-600 hover:text-slate-900 hover:bg-white/60">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z"/>
+          </svg>
+          2. 名單管理
+          <span id="badge-people-count" class="ml-0.5 px-1.5 py-0.5 text-[10px] rounded-full bg-indigo-100 text-indigo-700">1</span>
+        </button>
+        <button data-section="style" class="sidebar-tab flex-1 py-2.5 px-2 text-xs font-semibold rounded-t-lg border-b-2 transition flex items-center justify-center gap-1.5 border-transparent text-slate-600 hover:text-slate-900 hover:bg-white/60">
+          <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4"/>
+          </svg>
+          3. 版面樣式
+        </button>
+      </div>
+
+      <!-- Sidebar Scrollable Body -->
+      <div class="flex-1 overflow-y-auto p-4 space-y-5">
+
+        <!-- ===================================================
+             SECTION 1: Logo Upload & Crop
+             =================================================== -->
+        <section id="panel-logo" class="sidebar-panel space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-slate-800">上方置中 Logo 設定</h2>
+            <span class="text-[11px] text-slate-400">支援 PNG / JPG / WebP / SVG</span>
+          </div>
+
+          <!-- Upload Dropzone -->
+          <div id="logo-dropzone" class="relative border-2 border-dashed border-slate-300 rounded-xl p-5 text-center hover:border-indigo-400 hover:bg-indigo-50/40 transition cursor-pointer group">
+            <input id="logo-file-input" type="file" accept="image/png,image/jpeg,image/webp,image/svg+xml" class="hidden">
+            <div class="w-10 h-10 mx-auto rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center mb-2 group-hover:scale-105 transition">
+              <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/>
+              </svg>
+            </div>
+            <p class="text-sm font-semibold text-slate-700">點擊上傳或拖曳 Logo 圖檔</p>
+            <p class="text-xs text-slate-500 mt-1">上傳後可立即線上裁切與縮放</p>
+          </div>
+
+          <!-- Current Logo Preview Box -->
+          <div id="logo-current-card" class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-3">
+            <div class="flex items-center justify-between">
+              <span class="text-xs font-semibold text-slate-600">目前使用中的 Logo</span>
+              <span id="logo-status-tag" class="text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium">預設範例</span>
+            </div>
+
+            <div class="h-24 bg-white border border-slate-200 rounded-lg flex items-center justify-center p-2 overflow-hidden bg-[radial-gradient(#e2e8f0_1px,transparent_1px)] [background-size:12px_12px]">
+              <img id="logo-thumb-preview" src="" alt="Logo 預覽" class="max-h-full max-w-full object-contain">
+              <span id="logo-empty-text" class="hidden text-xs text-slate-400">目前已隱藏／移除 Logo</span>
+            </div>
+
+            <div class="grid grid-cols-3 gap-1.5">
+              <button id="btn-recrop-logo" type="button" class="inline-flex items-center justify-center gap-1 py-2 px-2 text-xs font-medium text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition disabled:opacity-40 disabled:cursor-not-allowed">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 2v14a2 2 0 002 2h14M18 22V8a2 2 0 00-2-2H2"/>
+                </svg>
+                裁切
+              </button>
+              <button id="btn-restore-logo" type="button" class="inline-flex items-center justify-center gap-1 py-2 px-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/>
+                </svg>
+                恢復預設
+              </button>
+              <button id="btn-remove-logo" type="button" class="inline-flex items-center justify-center gap-1 py-2 px-2 text-xs font-medium text-rose-700 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition disabled:opacity-40 disabled:cursor-not-allowed">
+                <svg class="w-3.5 h-3.5 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/>
+                </svg>
+                隱藏
+              </button>
+            </div>
+          </div>
+
+          <!-- Logo Dimension Sliders -->
+          <div class="bg-white border border-slate-200 rounded-xl p-3.5 space-y-4">
+            <div>
+              <div class="flex justify-between items-center mb-1.5">
+                <label for="input-logo-height" class="text-xs font-semibold text-slate-700">Logo 高度</label>
+                <span id="val-logo-height" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">22 mm</span>
+              </div>
+              <input id="input-logo-height" type="range" min="10" max="35" step="1" value="22" class="w-full accent-indigo-600 cursor-pointer">
+              <div class="flex justify-between text-[10px] text-slate-400 mt-0.5">
+                <span>10 mm</span>
+                <span>22 mm</span>
+                <span>35 mm</span>
+              </div>
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center mb-1.5">
+                <label for="input-logo-top" class="text-xs font-semibold text-slate-700">Logo 頂部距離（固定位置）</label>
+                <span id="val-logo-top" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">5 mm</span>
+              </div>
+              <input id="input-logo-top" type="range" min="2" max="20" step="0.5" value="5" class="w-full accent-indigo-600 cursor-pointer">
+              <p class="text-[10px] text-slate-400 mt-0.5">每張桌牌皆鎖定此高度，不因職稱長短偏移</p>
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center mb-1.5">
+                <label for="input-logo-margin" class="text-xs font-semibold text-slate-700">Logo 下方間距</label>
+                <span id="val-logo-margin" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">3 mm</span>
+              </div>
+              <input id="input-logo-margin" type="range" min="0" max="12" step="0.5" value="3" class="w-full accent-indigo-600 cursor-pointer">
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================================================
+             SECTION 2: Comma-Safe Name List Management
+             =================================================== -->
+        <section id="panel-list" class="sidebar-panel hidden space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-sm font-bold text-slate-800">名單匯入與管理</h2>
+            <span class="text-[11px] font-medium text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">安全保留逗號 ,</span>
+          </div>
+
+          <!-- Sub-tabs for 3 input modes -->
+          <div class="grid grid-cols-3 bg-slate-100 p-1 rounded-xl gap-1">
+            <button data-list-tab="blocks" class="list-subtab py-1.5 px-2 text-[11px] font-semibold rounded-lg bg-white text-indigo-700 shadow-sm transition">空行分段</button>
+            <button data-list-tab="delimiter" class="list-subtab py-1.5 px-2 text-[11px] font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition">Excel / 符號</button>
+            <button data-list-tab="cards" class="list-subtab py-1.5 px-2 text-[11px] font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition">逐筆編輯</button>
+          </div>
+
+          <!-- Mode 1: Blank-line separated blocks -->
+          <div id="list-mode-blocks" class="list-mode-panel space-y-3">
+            <div class="text-xs text-slate-600 bg-indigo-50/70 border border-indigo-100 rounded-lg p-2.5 leading-relaxed">
+              <strong class="text-indigo-800">多行職稱推薦：</strong>每位貴賓之間以「<strong>空行</strong>」隔開。第一行為姓名，第二行起皆為單位與職稱（完整保留換行與逗號）。
+            </div>
+            <textarea id="textarea-blocks" rows="12" class="w-full rounded-xl border border-slate-300 p-3 text-xs font-mono leading-relaxed focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none resize-y" placeholder="姓名&#10;單位與職稱第一行&#10;單位與職稱第二行&#10;&#10;下一位姓名&#10;下一位職稱..."></textarea>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btn-apply-blocks" type="button" class="py-2 px-3 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition">套用並更新名單</button>
+              <button id="btn-append-blocks" type="button" class="py-2 px-3 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition">附加至現有名單</button>
+            </div>
+          </div>
+
+          <!-- Mode 2: Excel / Delimiter Paste -->
+          <div id="list-mode-delimiter" class="list-mode-panel hidden space-y-3">
+            <div class="space-y-1.5">
+              <label for="select-delimiter" class="block text-xs font-semibold text-slate-700">選擇欄位分隔符號（不使用逗號）</label>
+              <select id="select-delimiter" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none">
+                <option value="tab">Tab 鍵（直接從 Excel / Google Sheets 複製兩欄貼上）</option>
+                <option value="pipe">豎線 |（姓名 | 單位及職稱）</option>
+                <option value="semicolon">分號 ;（姓名 ; 單位及職稱）</option>
+              </select>
+            </div>
+            <div class="text-[11px] text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-2.5 leading-relaxed">
+              每行代表一位貴賓；若職稱需強制換行，請在職稱欄中使用 <code class="px-1 py-0.5 bg-slate-200 rounded text-slate-800">//</code> 或 <code class="px-1 py-0.5 bg-slate-200 rounded text-slate-800">\n</code>。
+            </div>
+            <textarea id="textarea-delimiter" rows="10" class="w-full rounded-xl border border-slate-300 p-3 text-xs font-mono leading-relaxed focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none resize-y" placeholder="Double Shuang&#9;Le Château de la Belle au Bois Dormant"></textarea>
+            <div class="grid grid-cols-2 gap-2">
+              <button id="btn-apply-delimiter" type="button" class="py-2 px-3 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition">解析並覆蓋名單</button>
+              <button id="btn-append-delimiter" type="button" class="py-2 px-3 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition">解析並附加名單</button>
+            </div>
+          </div>
+
+          <!-- Mode 3: Interactive Card-by-Card List -->
+          <div id="list-mode-cards" class="list-mode-panel hidden space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <button id="btn-add-person" type="button" class="flex-1 inline-flex items-center justify-center gap-1.5 py-2 px-3 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+                </svg>
+                新增貴賓
+              </button>
+              <button id="btn-clear-all-list" type="button" class="py-2 px-3 text-xs font-medium text-rose-600 bg-rose-50 border border-rose-200 rounded-lg hover:bg-rose-100 transition">
+                清空全部
+              </button>
+            </div>
+            <div id="people-cards-container" class="space-y-2.5">
+              <!-- Dynamically rendered person editors -->
+            </div>
+          </div>
+        </section>
+
+        <!-- ===================================================
+             SECTION 3: Layout & Global Typography Style
+             =================================================== -->
+        <section id="panel-style" class="sidebar-panel hidden space-y-4">
+          <h2 class="text-sm font-bold text-slate-800">紙張版面與全域樣式</h2>
+
+          <!-- Card Size Controls -->
+          <div class="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3">
+            <div class="flex items-center justify-between">
+              <label class="text-xs font-semibold text-slate-700">單面桌牌尺寸（公分）</label>
+              <span id="val-unfolded-height" class="text-[11px] font-mono text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">展開總高 15.6 cm</span>
+            </div>
+
+            <div class="grid grid-cols-2 gap-2.5">
+              <div>
+                <label for="input-card-width" class="block text-[11px] text-slate-500 mb-1">寬度（5–28 cm）</label>
+                <div class="relative">
+                  <input id="input-card-width" type="number" min="5" max="28" step="0.1" value="13.0" class="w-full rounded-lg border border-slate-300 pl-2.5 pr-9 py-1.5 text-xs font-mono font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none">
+                  <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">cm</span>
+                </div>
+              </div>
+              <div>
+                <label for="input-card-height" class="block text-[11px] text-slate-500 mb-1">單面高度（4–14.5 cm）</label>
+                <div class="relative">
+                  <input id="input-card-height" type="number" min="4" max="14.5" step="0.1" value="7.8" class="w-full rounded-lg border border-slate-300 pl-2.5 pr-9 py-1.5 text-xs font-mono font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none">
+                  <span class="absolute right-2.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-400">cm</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Quick Presets -->
+            <div class="grid grid-cols-2 gap-1.5">
+              <button type="button" data-card-w="13.0" data-card-h="7.8" class="card-size-preset py-1.5 px-2 text-[11px] font-semibold rounded-lg border border-indigo-600 bg-indigo-50 text-indigo-700 transition">13.0 × 7.8（預設）</button>
+              <button type="button" data-card-w="15.0" data-card-h="9.0" class="card-size-preset py-1.5 px-2 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition">15.0 × 9.0 cm</button>
+              <button type="button" data-card-w="18.0" data-card-h="10.0" class="card-size-preset py-1.5 px-2 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition">18.0 × 10.0 cm</button>
+              <button type="button" data-card-w="10.0" data-card-h="6.0" class="card-size-preset py-1.5 px-2 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition">10.0 × 6.0（小桌牌）</button>
+            </div>
+
+            <div id="card-size-warning" class="hidden text-[11px] text-rose-700 bg-rose-50 border border-rose-200 rounded-lg p-2 leading-relaxed">
+              目前桌牌尺寸超出此 A4 紙張方向範圍，建議切換直式／橫式或縮小尺寸。
+            </div>
+          </div>
+
+          <!-- A4 Orientation Toggle -->
+          <div class="bg-slate-50 border border-slate-200 rounded-xl p-3.5 space-y-2.5">
+            <label class="block text-xs font-semibold text-slate-700">A4 紙張方向與排版</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button data-orientation="portrait" class="orientation-btn flex flex-col items-center gap-1.5 p-2.5 rounded-lg border-2 border-indigo-600 bg-indigo-50/70 text-indigo-800 transition">
+                <div class="w-6 h-8 border-2 border-current rounded-sm flex flex-col items-center justify-center p-0.5">
+                  <div class="w-full h-3.5 border border-current/60"></div>
+                </div>
+                <span class="text-xs font-bold">A4 直式</span>
+                <span id="orientation-portrait-cap" class="text-[10px] opacity-80">每頁 1 組</span>
+              </button>
+              <button data-orientation="landscape" class="orientation-btn flex flex-col items-center gap-1.5 p-2.5 rounded-lg border-2 border-slate-200 bg-white text-slate-600 hover:border-slate-300 transition">
+                <div class="w-8 h-6 border-2 border-current rounded-sm flex items-center justify-center gap-0.5 p-0.5">
+                  <div class="w-3 h-4 border border-current/60"></div>
+                  <div class="w-3 h-4 border border-current/60"></div>
+                </div>
+                <span class="text-xs font-bold">A4 橫式</span>
+                <span id="orientation-landscape-cap" class="text-[10px] opacity-80">每頁 2 組</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Copies per person & Border Style -->
+          <div class="bg-white border border-slate-200 rounded-xl p-3.5 space-y-3.5">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1.5">每人列印份數</label>
+              <div class="grid grid-cols-4 gap-1.5">
+                <button data-copies="1" class="copies-btn py-1.5 px-2 text-xs font-semibold rounded-lg border border-indigo-600 bg-indigo-50 text-indigo-700 transition">1 份</button>
+                <button data-copies="2" class="copies-btn py-1.5 px-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition">2 份</button>
+                <button data-copies="3" class="copies-btn py-1.5 px-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition">3 份</button>
+                <button data-copies="4" class="copies-btn py-1.5 px-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition">4 份</button>
+              </div>
+            </div>
+
+            <div>
+              <label for="select-border-style" class="block text-xs font-semibold text-slate-700 mb-1.5">邊框與摺線樣式</label>
+              <select id="select-border-style" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none">
+                <option value="solid-solid">細實線外框 ＋ 實線摺線（正式標準）</option>
+                <option value="solid-dashed">細實線外框 ＋ 裁切虛線摺線（易辨識對折）</option>
+                <option value="crop-marks">無框線 ＋ 僅裁切角標與摺線記號</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- Typography Controls -->
+          <div class="bg-white border border-slate-200 rounded-xl p-3.5 space-y-4">
+            <div>
+              <label for="select-font-family" class="block text-xs font-semibold text-slate-700 mb-1.5">全域字體</label>
+              <select id="select-font-family" class="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none">
+                <option value="serif">襯線體（Times New Roman / 思源宋體 — 正式推薦）</option>
+                <option value="sans">無襯線體（Arial / 思源黑體 — 現代簡潔）</option>
+                <option value="hei">繁中黑體（思源黑體 / 微軟正黑體）</option>
+                <option value="ming">繁中明體（思源宋體 / 新細明體）</option>
+                <option value="kai">標楷體（DFKai-SB / BiauKai — 中文典雅）</option>
+              </select>
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center mb-1">
+                <label for="input-name-size" class="text-xs font-semibold text-slate-700">姓名文字大小</label>
+                <span id="val-name-size" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">22 pt</span>
+              </div>
+              <input id="input-name-size" type="range" min="14" max="36" step="0.5" value="22" class="w-full accent-indigo-600 cursor-pointer">
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center mb-1">
+                <label for="input-title-size" class="text-xs font-semibold text-slate-700">單位／職稱大小</label>
+                <span id="val-title-size" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">14 pt</span>
+              </div>
+              <input id="input-title-size" type="range" min="9" max="24" step="0.5" value="14" class="w-full accent-indigo-600 cursor-pointer">
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center mb-1">
+                <label for="input-line-height" class="text-xs font-semibold text-slate-700">職稱行距</label>
+                <span id="val-line-height" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">1.25</span>
+              </div>
+              <input id="input-line-height" type="range" min="1.0" max="1.8" step="0.05" value="1.25" class="w-full accent-indigo-600 cursor-pointer">
+            </div>
+
+            <div>
+              <div class="flex justify-between items-center mb-1">
+                <label for="input-card-padding" class="text-xs font-semibold text-slate-700">卡片內距（留白）</label>
+                <span id="val-card-padding" class="text-xs font-mono font-semibold text-indigo-600 bg-indigo-50 px-2 py-0.5 rounded">5 mm</span>
+              </div>
+              <input id="input-card-padding" type="range" min="2" max="14" step="0.5" value="5" class="w-full accent-indigo-600 cursor-pointer">
+            </div>
+
+            <div class="flex items-center justify-between pt-1">
+              <label for="input-text-color" class="text-xs font-semibold text-slate-700">文字顏色</label>
+              <div class="flex items-center gap-2">
+                <input id="input-text-color" type="color" value="#000000" class="w-8 h-8 rounded-lg border border-slate-300 cursor-pointer p-0.5 bg-white">
+                <span id="val-text-color" class="text-xs font-mono text-slate-600 uppercase">#000000</span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </aside>
+
+    <!-- =======================================================
+         RIGHT PANEL: Live WYSIWYG A4 Preview Workspace
+         ======================================================= -->
+    <main class="flex-1 flex flex-col min-w-0 bg-slate-200/70 relative overflow-hidden">
+
+      <!-- Preview Top Toolbar -->
+      <div class="no-print h-11 bg-white/90 backdrop-blur border-b border-slate-200 px-4 flex items-center justify-between gap-3 shrink-0 z-10">
+        <div class="flex items-center gap-2 text-xs text-slate-600">
+          <span class="font-semibold text-slate-800">即時預覽</span>
+          <span class="text-slate-300">|</span>
+          <span id="stats-summary" class="font-medium">共 1 位貴賓 · 1 組桌牌 · 1 頁 A4</span>
+          <span class="hidden md:inline text-slate-400">（點擊任一桌牌可單張微調）</span>
+        </div>
+
+        <!-- Zoom Controls -->
+        <div class="flex items-center gap-1.5">
+          <button id="btn-zoom-out" type="button" class="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 transition" title="縮小">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M20 12H4"/></svg>
+          </button>
+          <input id="input-zoom" type="range" min="40" max="120" step="5" value="75" class="w-20 sm:w-28 accent-indigo-600 cursor-pointer">
+          <button id="btn-zoom-in" type="button" class="p-1.5 rounded-md text-slate-600 hover:bg-slate-100 transition" title="放大">
+            <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/></svg>
+          </button>
+          <span id="val-zoom" class="text-xs font-mono font-semibold text-slate-700 w-10 text-right">75%</span>
+          <button id="btn-zoom-fit" type="button" class="ml-1 px-2 py-1 text-[11px] font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md transition">符合寬度</button>
+        </div>
+      </div>
+
+      <!-- Scrollable Desk Area -->
+      <div id="preview-workspace" class="flex-1 overflow-auto p-6 sm:p-8 flex flex-col items-center">
+        <div id="pages-container" class="flex flex-col items-center gap-8 pb-32">
+          <!-- A4 Pages rendered dynamically here -->
+        </div>
+      </div>
+
+      <!-- =====================================================
+           Floating Docked Bar: Per-Card Instant Fine-Tuning
+           ===================================================== -->
+      <div id="card-finetune-drawer" class="no-print hidden absolute bottom-4 left-4 right-4 max-w-4xl mx-auto bg-white/95 backdrop-blur-md border border-indigo-200 rounded-2xl shadow-2xl p-4 z-20 transition-all">
+        <div class="flex items-center justify-between gap-2 pb-3 mb-3 border-b border-slate-100">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
+            <h3 class="text-xs sm:text-sm font-bold text-slate-800">單張即時微調</h3>
+            <span id="finetune-person-badge" class="text-[11px] font-medium text-indigo-700 bg-indigo-50 px-2 py-0.5 rounded-full">第 1 位</span>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-finetune-reset" type="button" class="px-2.5 py-1 text-xs font-medium text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition">重設為全域設定</button>
+            <button id="btn-finetune-close" type="button" class="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg transition" title="關閉微調面板">
+              <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-4 items-start">
+          <!-- Name & Title Live Edit -->
+          <div class="md:col-span-6 space-y-2">
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">姓名（即時同步雙面）</label>
+              <input id="ft-name" type="text" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium focus:ring-2 focus:ring-indigo-500 outline-none">
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold text-slate-600 mb-1">單位及職稱（可按 Enter 換行）</label>
+              <textarea id="ft-title" rows="3" class="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs leading-relaxed focus:ring-2 focus:ring-indigo-500 outline-none resize-none"></textarea>
+            </div>
+          </div>
+
+          <!-- Per-card font overrides -->
+          <div class="md:col-span-6 grid grid-cols-1 sm:grid-cols-3 md:grid-cols-1 gap-2.5 bg-slate-50 rounded-xl p-3 border border-slate-200/80">
+            <div>
+              <div class="flex justify-between text-[11px] mb-1">
+                <span class="font-semibold text-slate-700">此張姓名大小</span>
+                <span id="ft-val-name-size" class="font-mono font-semibold text-indigo-600">22 pt</span>
+              </div>
+              <input id="ft-name-size" type="range" min="12" max="38" step="0.5" class="w-full accent-indigo-600 cursor-pointer">
+            </div>
+
+            <div>
+              <div class="flex justify-between text-[11px] mb-1">
+                <span class="font-semibold text-slate-700">此張職稱大小</span>
+                <span id="ft-val-title-size" class="font-mono font-semibold text-indigo-600">14 pt</span>
+              </div>
+              <input id="ft-title-size" type="range" min="8" max="24" step="0.5" class="w-full accent-indigo-600 cursor-pointer">
+            </div>
+
+            <div>
+              <div class="flex justify-between text-[11px] mb-1">
+                <span class="font-semibold text-slate-700">此張職稱行距</span>
+                <span id="ft-val-line-height" class="font-mono font-semibold text-indigo-600">1.25</span>
+              </div>
+              <input id="ft-line-height" type="range" min="0.95" max="1.8" step="0.05" class="w-full accent-indigo-600 cursor-pointer">
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- =========================================================
+       MODAL 1: Interactive HTML5 Canvas Logo Cropper
+       ========================================================= -->
+  <div id="cropper-modal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/70 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh]">
+      <!-- Modal Header -->
+      <div class="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-bold text-slate-900">線上裁切 Logo</h3>
+          <p class="text-xs text-slate-500">拖曳選取框移動位置，或拉動四個角落控制點調整範圍</p>
+        </div>
+        <button id="btn-crop-close" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+
+      <!-- Canvas Workspace -->
+      <div class="p-4 bg-slate-900 flex items-center justify-center relative overflow-hidden">
+        <canvas id="cropper-canvas" class="max-w-full max-h-[48vh] rounded-lg cursor-crosshair touch-none bg-[repeating-conic-gradient(#1e293b_0%_25%,#334155_0%_50%)] [background-size:16px_16px]"></canvas>
+      </div>
+
+      <!-- Crop Controls -->
+      <div class="px-5 py-4 bg-slate-50 border-t border-slate-200 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <!-- Aspect Ratio Presets -->
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span class="text-xs font-semibold text-slate-600 mr-1">比例：</span>
+            <button data-ratio="free" class="crop-ratio-btn px-2.5 py-1 text-xs font-semibold rounded-md border border-indigo-600 bg-indigo-50 text-indigo-700 transition">自由比例</button>
+            <button data-ratio="1" class="crop-ratio-btn px-2.5 py-1 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 transition">1:1 正方形</button>
+            <button data-ratio="1.3333" class="crop-ratio-btn px-2.5 py-1 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 transition">4:3</button>
+            <button data-ratio="1.7778" class="crop-ratio-btn px-2.5 py-1 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 transition">16:9</button>
+          </div>
+
+          <button id="btn-crop-reset" type="button" class="px-2.5 py-1 text-xs font-medium text-slate-600 bg-white border border-slate-300 rounded-md hover:bg-slate-100 transition">
+            重設選區
+          </button>
+        </div>
+
+        <!-- Zoom Slider -->
+        <div class="flex items-center gap-3">
+          <span class="text-xs font-semibold text-slate-600 shrink-0">圖片縮放：</span>
+          <input id="crop-zoom-slider" type="range" min="1" max="3" step="0.05" value="1" class="flex-1 accent-indigo-600 cursor-pointer">
+          <span id="crop-zoom-val" class="text-xs font-mono font-semibold text-indigo-700 w-12 text-right">100%</span>
+        </div>
+
+        <!-- Footer Buttons -->
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button id="btn-crop-cancel" type="button" class="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg hover:bg-slate-100 transition">取消</button>
+          <button id="btn-crop-apply" type="button" class="px-5 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition shadow-sm">套用裁切</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 2: PDF Generation Progress Modal
+       ========================================================= -->
+  <div id="pdf-progress-modal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6 text-center space-y-4">
+      <div class="w-12 h-12 mx-auto rounded-full bg-indigo-50 text-indigo-600 flex items-center justify-center">
+        <svg class="w-6 h-6 animate-spin" fill="none" viewBox="0 0 24 24">
+          <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+          <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z"></path>
+        </svg>
+      </div>
+      <div>
+        <h3 class="text-base font-bold text-slate-900">正在產生高解析度 PDF</h3>
+        <p id="pdf-progress-text" class="text-xs text-slate-500 mt-1">準備頁面中...</p>
+      </div>
+      <div class="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
+        <div id="pdf-progress-bar" class="bg-indigo-600 h-2 rounded-full transition-all duration-200" style="width: 0%"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================
+       MODAL 3: Custom Confirm Modal (No browser confirm())
+       ========================================================= -->
+  <div id="confirm-modal" class="no-print fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/50 backdrop-blur-sm p-4">
+    <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-5 space-y-4">
+      <h3 id="confirm-title" class="text-base font-bold text-slate-900">確認操作</h3>
+      <p id="confirm-message" class="text-xs text-slate-600 leading-relaxed"></p>
+      <div class="flex justify-end gap-2 pt-1">
+        <button id="btn-confirm-cancel" type="button" class="px-3.5 py-2 text-xs font-semibold text-slate-700 bg-slate-100 rounded-lg hover:bg-slate-200 transition">取消</button>
+        <button id="btn-confirm-ok" type="button" class="px-4 py-2 text-xs font-semibold text-white bg-rose-600 rounded-lg hover:bg-rose-700 transition">確定執行</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Container -->
+  <div id="toast-container" class="no-print fixed top-16 right-4 z-50 flex flex-col gap-2 pointer-events-none"></div>
+
+  <!-- Off-screen 1:1 Unscaled Container for html2canvas PDF Export -->
+  <div id="pdf-export-stage" aria-hidden="true"></div>
+
+  <script>
+    /* =========================================================================
+       Application State & Default Sample Data
+       ========================================================================= */
+    // Faithful fairytale castle, golden baroque frame, pink ribbon bow, flowers & balloons illustration
+    const DEFAULT_DEMO_SVG = `
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 420" width="400" height="420">
+        <defs>
+          <linearGradient id="goldFrame" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stop-color="#fde6a8"/>
+            <stop offset="50%" stop-color="#e5b363"/>
+            <stop offset="100%" stop-color="#c98c3e"/>
+          </linearGradient>
+          <linearGradient id="pinkRibbon" x1="0%" y1="0%" x2="0%" y2="100%">
+            <stop offset="0%" stop-color="#ffd1dc"/>
+            <stop offset="60%" stop-color="#f7a8bc"/>
+            <stop offset="100%" stop-color="#e5869f"/>
+          </linearGradient>
+          <linearGradient id="castleWall" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#fff4f2"/>
+            <stop offset="55%" stop-color="#fbe5e1"/>
+            <stop offset="100%" stop-color="#edd0cb"/>
+          </linearGradient>
+          <linearGradient id="blueSpire" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#b2e0ec"/>
+            <stop offset="60%" stop-color="#84c3d6"/>
+            <stop offset="100%" stop-color="#65a6bc"/>
+          </linearGradient>
+          <linearGradient id="pinkRoof" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stop-color="#f9bfd0"/>
+            <stop offset="100%" stop-color="#e48ea8"/>
+          </linearGradient>
+          <radialGradient id="balloonPink" cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stop-color="#ffe0e9"/>
+            <stop offset="65%" stop-color="#f59fb8"/>
+            <stop offset="100%" stop-color="#dc7d99"/>
+          </radialGradient>
+          <radialGradient id="balloonYellow" cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stop-color="#fff4c4"/>
+            <stop offset="65%" stop-color="#f8d884"/>
+            <stop offset="100%" stop-color="#dfba5e"/>
+          </radialGradient>
+          <radialGradient id="balloonPurple" cx="35%" cy="30%" r="70%">
+            <stop offset="0%" stop-color="#e6e0ff"/>
+            <stop offset="65%" stop-color="#b5a8e6"/>
+            <stop offset="100%" stop-color="#9283cc"/>
+          </radialGradient>
+          <clipPath id="frameInnerClip">
+            <path d="M90 132 C90 78, 140 60, 200 60 C260 60, 310 78, 310 132 L310 296 C310 344, 258 358, 200 358 C142 358, 90 344, 90 296 Z"/>
+          </clipPath>
+        </defs>
+
+        <!-- Soft outer sparkles & pastel dots -->
+        <g fill="#f3c6cf" opacity="0.85">
+          <circle cx="96" cy="96" r="2.6"/>
+          <circle cx="304" cy="94" r="2.6"/>
+          <circle cx="82" cy="272" r="2.4"/>
+          <circle cx="322" cy="268" r="2.4"/>
+          <circle cx="136" cy="368" r="2.5"/>
+          <circle cx="264" cy="368" r="2.5"/>
+        </g>
+        <g fill="#d5c6f2" opacity="0.85">
+          <circle cx="118" cy="64" r="2.2"/>
+          <circle cx="282" cy="64" r="2.2"/>
+          <circle cx="72" cy="238" r="2.3"/>
+          <circle cx="330" cy="236" r="2.3"/>
+        </g>
+        <g fill="none" stroke="#c9b69a" stroke-width="1.2">
+          <path d="M110 78 L113 71 L116 78 L123 81 L116 84 L113 91 L110 84 L103 81 Z"/>
+          <path d="M294 76 L296 70 L298 76 L304 78 L298 80 L296 86 L294 80 L288 78 Z"/>
+          <path d="M326 276 L328 270 L330 276 L336 278 L330 280 L328 286 L326 280 L320 278 Z"/>
+          <path d="M276 364 L278 359 L280 364 L285 366 L280 368 L278 373 L276 368 L271 366 Z"/>
+        </g>
+
+        <!-- Content clipped inside the ornate gold frame -->
+        <g clip-path="url(#frameInnerClip)">
+          <!-- Clean white interior -->
+          <rect x="80" y="50" width="240" height="320" fill="#ffffff"/>
+
+          <!-- Inner pastel sparkles -->
+          <g fill="#f6d88c" opacity="0.7">
+            <circle cx="135" cy="145" r="2.2"/>
+            <circle cx="266" cy="148" r="2.2"/>
+            <circle cx="118" cy="224" r="2.5"/>
+            <circle cx="282" cy="224" r="2.2"/>
+          </g>
+          <g fill="none" stroke="#b9a89d" stroke-width="1">
+            <path d="M192 128 L194 122 L196 128 L202 130 L196 132 L194 138 L192 132 L186 130 Z"/>
+            <path d="M126 206 L128 201 L130 206 L135 208 L130 210 L128 215 L126 210 L121 208 Z"/>
+          </g>
+
+          <!-- Balloon strings -->
+          <g fill="none" stroke="#9e8f88" stroke-width="0.9" opacity="0.75">
+            <path d="M138 190 Q152 214 176 230"/>
+            <path d="M150 162 Q160 198 178 228"/>
+            <path d="M168 176 Q172 204 180 228"/>
+            <path d="M266 196 Q256 216 244 232"/>
+            <path d="M282 212 Q266 226 248 238"/>
+          </g>
+
+          <!-- Left Balloons -->
+          <g transform="translate(148,150) rotate(-14)" stroke="#8b6b5c" stroke-width="1.2">
+            <circle cx="-11" cy="-12" r="7.5" fill="url(#balloonYellow)"/>
+            <circle cx="11" cy="-12" r="7.5" fill="url(#balloonYellow)"/>
+            <ellipse cx="0" cy="1" rx="13" ry="14.5" fill="url(#balloonYellow)"/>
+          </g>
+          <g transform="translate(133,178) rotate(-24)" stroke="#8b6b5c" stroke-width="1.2">
+            <circle cx="-10.5" cy="-11.5" r="7" fill="url(#balloonPink)"/>
+            <circle cx="10.5" cy="-11.5" r="7" fill="url(#balloonPink)"/>
+            <ellipse cx="0" cy="1" rx="12.5" ry="13.5" fill="url(#balloonPink)"/>
+          </g>
+          <g transform="translate(169,165) rotate(12)" stroke="#75688a" stroke-width="1.2">
+            <circle cx="-10.5" cy="-11.5" r="7" fill="url(#balloonPurple)"/>
+            <circle cx="10.5" cy="-11.5" r="7" fill="url(#balloonPurple)"/>
+            <ellipse cx="0" cy="1" rx="12.5" ry="14" fill="url(#balloonPurple)"/>
+          </g>
+
+          <!-- Right Balloons -->
+          <g transform="translate(268,184) rotate(6)" stroke="#75688a" stroke-width="1.2">
+            <circle cx="-10" cy="-11" r="6.8" fill="url(#balloonPurple)"/>
+            <circle cx="10" cy="-11" r="6.8" fill="url(#balloonPurple)"/>
+            <ellipse cx="0" cy="1" rx="12" ry="13.5" fill="url(#balloonPurple)"/>
+          </g>
+          <g transform="translate(285,204) rotate(22)" stroke="#8b6b5c" stroke-width="1.2">
+            <circle cx="-9" cy="-10" r="6.2" fill="url(#balloonPink)"/>
+            <circle cx="9" cy="-10" r="6.2" fill="url(#balloonPink)"/>
+            <ellipse cx="0" cy="1" rx="11" ry="12.5" fill="url(#balloonPink)"/>
+          </g>
+
+          <!-- Fairytale Castle (Le Château) -->
+          <g stroke="#8c756c" stroke-width="1.15" stroke-linejoin="round">
+            <rect x="220" y="160" width="22" height="106" fill="url(#castleWall)"/>
+            <polygon points="218,160 231,110 244,160" fill="url(#pinkRoof)"/>
+            <line x1="231" y1="110" x2="231" y2="100" stroke="#c98c3e" stroke-width="1.3"/>
+            <rect x="226" y="172" width="10" height="14" rx="5" fill="#d9e8f2"/>
+
+            <rect x="184" y="182" width="32" height="86" fill="url(#castleWall)"/>
+            <polygon points="180,182 200,136 220,182" fill="url(#blueSpire)"/>
+            <line x1="200" y1="136" x2="200" y2="127" stroke="#c98c3e" stroke-width="1.2"/>
+
+            <rect x="148" y="218" width="24" height="122" fill="url(#castleWall)"/>
+            <polygon points="145,218 160,182 175,218" fill="url(#blueSpire)"/>
+
+            <rect x="118" y="268" width="24" height="86" fill="url(#castleWall)"/>
+            <polygon points="115,268 130,236 145,268" fill="url(#blueSpire)"/>
+
+            <rect x="260" y="264" width="24" height="90" fill="url(#castleWall)"/>
+            <polygon points="257,264 272,232 287,264" fill="url(#blueSpire)"/>
+
+            <rect x="236" y="230" width="24" height="120" fill="url(#castleWall)"/>
+            <polygon points="233,230 248,194 263,230" fill="url(#blueSpire)"/>
+
+            <rect x="158" y="256" width="84" height="102" fill="url(#castleWall)"/>
+            <polygon points="174,268 200,224 226,268" fill="url(#pinkRoof)"/>
+            <rect x="182" y="268" width="36" height="36" fill="url(#castleWall)"/>
+            <path d="M188 294 L188 282 Q193 274 198 282 L198 294 Z" fill="#b7c6e8"/>
+            <path d="M202 294 L202 282 Q207 274 212 282 L212 294 Z" fill="#b7c6e8"/>
+
+            <rect x="136" y="262" width="26" height="96" fill="url(#castleWall)"/>
+            <polygon points="133,262 149,224 165,262" fill="url(#blueSpire)"/>
+            <rect x="238" y="262" width="26" height="96" fill="url(#castleWall)"/>
+            <polygon points="235,262 251,224 267,262" fill="url(#blueSpire)"/>
+
+            <path d="M180 356 L180 326 Q200 302 220 326 L220 356 Z" fill="#f3d6c8"/>
+            <path d="M186 356 L186 328 Q200 310 214 328 L214 356 Z" fill="#d9a176"/>
+            <line x1="200" y1="318" x2="200" y2="356" stroke="#8c5a3c" stroke-width="1.2"/>
+            <circle cx="195" cy="340" r="1.4" fill="#fde6a8" stroke="none"/>
+            <circle cx="205" cy="340" r="1.4" fill="#fde6a8" stroke="none"/>
+
+            <rect x="145" y="284" width="7" height="13" rx="3.5" fill="#c7d5eb"/>
+            <rect x="248" y="284" width="7" height="13" rx="3.5" fill="#c7d5eb"/>
+            <rect x="127" y="294" width="6" height="11" rx="3" fill="#c7d5eb"/>
+            <rect x="269" y="294" width="6" height="11" rx="3" fill="#c7d5eb"/>
+          </g>
+        </g>
+
+        <!-- Ornate Baroque Golden Oval Frame -->
+        <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M88 134 C88 76, 138 58, 200 58 C262 58, 312 76, 312 134 L312 296 C312 346, 260 362, 200 362 C140 362, 88 346, 88 296 Z" stroke="url(#goldFrame)" stroke-width="9"/>
+          <path d="M88 134 C88 76, 138 58, 200 58 C262 58, 312 76, 312 134 L312 296 C312 346, 260 362, 200 362 C140 362, 88 346, 88 296 Z" stroke="#9e6c2b" stroke-width="1.2"/>
+          <path d="M95 136 C95 84, 142 66, 200 66 C258 66, 305 84, 305 136 L305 294 C305 338, 256 354, 200 354 C144 354, 95 338, 95 294 Z" stroke="#b9833a" stroke-width="1"/>
+        </g>
+
+        <!-- Gold Top Crown Crest & Bottom Baroque Scrollwork -->
+        <g fill="url(#goldFrame)" stroke="#8c5f24" stroke-width="1.2">
+          <path d="M186 58 Q184 42 194 46 Q200 34 206 46 Q216 42 214 58 Z"/>
+          <path d="M138 352 Q165 376 200 384 Q235 376 262 352 Q238 364 200 364 Q162 364 138 352 Z"/>
+          <path d="M88 128 C74 124, 72 146, 88 148"/>
+          <path d="M312 128 C326 124, 328 146, 312 148"/>
+        </g>
+
+        <!-- Bottom Center Pink Heart Medallion -->
+        <path d="M200 377 C192 370, 188 364, 192 359 C195 356, 199 358, 200 361 C201 358, 205 356, 208 359 C212 364, 208 370, 200 377 Z" fill="url(#pinkRibbon)" stroke="#8f4c61" stroke-width="1.2"/>
+
+        <!-- Flowing Pink Side Ribbons -->
+        <g fill="url(#pinkRibbon)" stroke="#8f4c61" stroke-width="1.2" stroke-linejoin="round">
+          <path d="M184 74 C135 104, 72 96, 68 140 C64 176, 98 184, 86 218 L70 258 L82 248 L88 264 C104 220, 108 182, 88 152 C80 138, 92 114, 134 106 C158 102, 178 92, 192 80 Z"/>
+          <path d="M216 74 C265 104, 328 96, 332 140 C336 176, 302 184, 314 218 L330 258 L318 248 L312 264 C296 220, 292 182, 312 152 C320 138, 308 114, 266 106 C242 102, 222 92, 208 80 Z"/>
+        </g>
+
+        <!-- Large Top Pink Bow -->
+        <g fill="url(#pinkRibbon)" stroke="#8f4c61" stroke-width="1.25" stroke-linejoin="round">
+          <path d="M192 78 L168 112 L180 106 L186 116 L198 84 Z"/>
+          <path d="M208 78 L232 112 L220 106 L214 116 L202 84 Z"/>
+          <path d="M194 72 C172 52, 146 50, 148 72 C150 92, 174 88, 194 76 Z"/>
+          <path d="M206 72 C228 52, 254 50, 252 72 C250 92, 226 88, 206 76 Z"/>
+          <path d="M200 83 C192 77, 189 70, 193 66 C196 63, 199 65, 200 68 C201 65, 204 63, 207 66 C211 70, 208 77, 200 83 Z"/>
+        </g>
+
+        <!-- Decorative Pink Flowers & Sage Leaves -->
+        <g stroke="#7c5d58" stroke-width="1">
+          <g fill="#b7d7b0">
+            <ellipse cx="132" cy="96" rx="10" ry="4.5" transform="rotate(-35 132 96)"/>
+            <ellipse cx="268" cy="96" rx="10" ry="4.5" transform="rotate(35 268 96)"/>
+            <ellipse cx="96" cy="314" rx="11" ry="5" transform="rotate(-48 96 314)"/>
+            <ellipse cx="122" cy="346" rx="11" ry="5" transform="rotate(18 122 346)"/>
+            <ellipse cx="304" cy="314" rx="11" ry="5" transform="rotate(48 304 314)"/>
+            <ellipse cx="278" cy="346" rx="11" ry="5" transform="rotate(-18 278 346)"/>
+          </g>
+          <g transform="translate(138,84)">
+            <circle cx="0" cy="-7" r="5.5" fill="#ffd6e0"/>
+            <circle cx="6.5" cy="-2" r="5.5" fill="#ffd6e0"/>
+            <circle cx="4" cy="5.5" r="5.5" fill="#ffd6e0"/>
+            <circle cx="-4" cy="5.5" r="5.5" fill="#ffd6e0"/>
+            <circle cx="-6.5" cy="-2" r="5.5" fill="#ffd6e0"/>
+            <circle cx="0" cy="0" r="3.8" fill="#f7d57c"/>
+          </g>
+          <g transform="translate(262,84)">
+            <circle cx="0" cy="-7" r="5.5" fill="#ffd6e0"/>
+            <circle cx="6.5" cy="-2" r="5.5" fill="#ffd6e0"/>
+            <circle cx="4" cy="5.5" r="5.5" fill="#ffd6e0"/>
+            <circle cx="-4" cy="5.5" r="5.5" fill="#ffd6e0"/>
+            <circle cx="-6.5" cy="-2" r="5.5" fill="#ffd6e0"/>
+            <circle cx="0" cy="0" r="3.8" fill="#f7d57c"/>
+          </g>
+          <g transform="translate(106,332)">
+            <circle cx="0" cy="-9" r="7" fill="#ffc9d7"/>
+            <circle cx="8.5" cy="-2.5" r="7" fill="#ffc9d7"/>
+            <circle cx="5.2" cy="7.2" r="7" fill="#ffc9d7"/>
+            <circle cx="-5.2" cy="7.2" r="7" fill="#ffc9d7"/>
+            <circle cx="-8.5" cy="-2.5" r="7" fill="#ffc9d7"/>
+            <circle cx="0" cy="0" r="4.8" fill="#f7d57c"/>
+          </g>
+          <g transform="translate(294,332)">
+            <circle cx="0" cy="-9" r="7" fill="#ffc9d7"/>
+            <circle cx="8.5" cy="-2.5" r="7" fill="#ffc9d7"/>
+            <circle cx="5.2" cy="7.2" r="7" fill="#ffc9d7"/>
+            <circle cx="-5.2" cy="7.2" r="7" fill="#ffc9d7"/>
+            <circle cx="-8.5" cy="-2.5" r="7" fill="#ffc9d7"/>
+            <circle cx="0" cy="0" r="4.8" fill="#f7d57c"/>
+          </g>
+        </g>
+      </svg>
+    `.trim();
+
+    let defaultLogoPngUrl = null;
+
+    const state = {
+      logo: {
+        originalSrc: null,   // Original uploaded/default DataURL (for re-cropping)
+        croppedSrc: null,    // Active cropped PNG DataURL
+        isDemo: true,
+        heightMm: 22,
+        topOffsetMm: 5,
+        marginBottomMm: 3,
+      },
+      layout: {
+        orientation: 'portrait', // 'portrait' | 'landscape'
+        cardWidthCm: 13.0,       // Single face width in cm (5.0 - 28.0)
+        cardHeightCm: 7.8,       // Single face height in cm (4.0 - 14.5)
+        copiesPerPerson: 1,      // 1 | 2 | 3 | 4
+        borderStyle: 'solid-solid', // 'solid-solid' | 'solid-dashed' | 'crop-marks'
+        zoom: 75,                // %
+      },
+      style: {
+        fontFamily: 'serif',     // 'serif' | 'sans' | 'hei' | 'ming' | 'kai'
+        nameSizePt: 22,
+        titleSizePt: 14,
+        lineHeight: 1.25,
+        paddingMm: 5,
+        textColor: '#000000',
+      },
+      people: [
+        {
+          id: 'p-1',
+          name: 'Double Shuang',
+          title: 'Le Château de la Belle au Bois Dormant',
+          override: {}
+        }
+      ],
+      selectedPersonId: null,
+    };
+
+    let nextIdCounter = 2;
+
+    /* =========================================================================
+       Utility Helpers (Toast, Confirm Modal, SVG-to-PNG)
+       ========================================================================= */
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const colors = {
+        info: 'bg-slate-800 text-white',
+        success: 'bg-emerald-600 text-white',
+        warning: 'bg-amber-600 text-white',
+        error: 'bg-rose-600 text-white',
+      };
+      toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl shadow-lg text-xs font-medium flex items-center gap-2 transform transition-all duration-200 translate-y-2 opacity-0 ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', '-translate-y-1');
+        setTimeout(() => toast.remove(), 220);
+      }, 2800);
+    }
+
+    function openConfirmModal(title, message, onConfirm) {
+      const modal = document.getElementById('confirm-modal');
+      document.getElementById('confirm-title').textContent = title;
+      document.getElementById('confirm-message').textContent = message;
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+
+      const btnOk = document.getElementById('btn-confirm-ok');
+      const btnCancel = document.getElementById('btn-confirm-cancel');
+
+      const cleanup = () => {
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+        btnOk.onclick = null;
+        btnCancel.onclick = null;
+      };
+
+      btnCancel.onclick = cleanup;
+      btnOk.onclick = () => {
+        cleanup();
+        onConfirm();
+      };
+    }
+
+    // Convert default SVG into a crisp PNG DataURL for universal canvas/html2canvas compatibility
+    function initDefaultLogo() {
+      const svgBlob = new Blob([DEFAULT_DEMO_SVG], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 600;
+        canvas.height = 630;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, 600, 630);
+        URL.revokeObjectURL(url);
+        const pngDataUrl = canvas.toDataURL('image/png');
+        defaultLogoPngUrl = pngDataUrl;
+        state.logo.originalSrc = pngDataUrl;
+        state.logo.croppedSrc = pngDataUrl;
+        state.logo.isDemo = true;
+        document.getElementById('input-logo-height').value = state.logo.heightMm;
+        document.getElementById('val-logo-height').textContent = `${state.logo.heightMm} mm`;
+        updateLogoUI();
+        renderPreview();
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+      };
+      img.src = url;
+    }
+
+    function restoreDefaultLogo() {
+      if (!defaultLogoPngUrl) {
+        initDefaultLogo();
+        return;
+      }
+      state.logo.originalSrc = defaultLogoPngUrl;
+      state.logo.croppedSrc = defaultLogoPngUrl;
+      state.logo.isDemo = true;
+      updateLogoUI();
+      renderPreview();
+      showToast('已恢復預設童話城堡 Logo', 'success');
+    }
+
+    function generateId() {
+      return 'p-' + (nextIdCounter++);
+    }
+
+    /* =========================================================================
+       DOM Element References
+       ========================================================================= */
+    const elPagesContainer = document.getElementById('pages-container');
+    const elPreviewWorkspace = document.getElementById('preview-workspace');
+    const elStatsSummary = document.getElementById('stats-summary');
+    const elPeopleCountBadge = document.getElementById('badge-people-count');
+    const elFinetuneDrawer = document.getElementById('card-finetune-drawer');
+
+    /* =========================================================================
+       Core Rendering: Dynamic Card Size Metrics, Preview Pages & Tent Cards
+       ========================================================================= */
+    function getPageGridMetrics(orientation = state.layout.orientation) {
+      const isPortrait = orientation === 'portrait';
+      const pageW = isPortrait ? 210 : 297;
+      const pageH = isPortrait ? 297 : 210;
+      const cardW = state.layout.cardWidthCm * 10;
+      const cardFaceH = state.layout.cardHeightCm * 10;
+      const cardH = cardFaceH * 2;
+      const marginMm = 4; // Safe printable margin per side
+      const gapMm = 8;
+      const usableW = pageW - marginMm * 2;
+      const usableH = pageH - marginMm * 2;
+
+      const rawCols = Math.floor((usableW + gapMm) / (cardW + gapMm));
+      const rawRows = Math.floor((usableH + gapMm) / (cardH + gapMm));
+      const fits = rawCols >= 1 && rawRows >= 1;
+      const cols = Math.max(1, rawCols);
+      const rows = Math.max(1, rawRows);
+
+      return {
+        pageW,
+        pageH,
+        cardW,
+        cardFaceH,
+        cardH,
+        gapMm,
+        cols,
+        rows,
+        cardsPerPage: cols * rows,
+        fits,
+      };
+    }
+
+    function updateCardSizeUI() {
+      const w = state.layout.cardWidthCm;
+      const h = state.layout.cardHeightCm;
+      const unfoldedH = (h * 2).toFixed(1);
+      const sizeLabel = `${w.toFixed(1)} × ${h.toFixed(1)}`;
+
+      document.getElementById('val-unfolded-height').textContent = `展開總高 ${unfoldedH} cm`;
+      document.getElementById('header-size-subtitle').textContent = `A4 雙面對折桌牌（單面精準 ${sizeLabel} 公分）`;
+      document.getElementById('header-print-tip').textContent = `列印時請選擇「實際大小 / 100% 不縮放」以維持 ${sizeLabel} cm`;
+
+      const portraitMetrics = getPageGridMetrics('portrait');
+      const landscapeMetrics = getPageGridMetrics('landscape');
+      document.getElementById('orientation-portrait-cap').textContent =
+        portraitMetrics.fits ? `每頁 ${portraitMetrics.cardsPerPage} 組` : '超出直式範圍';
+      document.getElementById('orientation-landscape-cap').textContent =
+        landscapeMetrics.fits ? `每頁 ${landscapeMetrics.cardsPerPage} 組` : '超出橫式範圍';
+
+      const currentMetrics = state.layout.orientation === 'portrait' ? portraitMetrics : landscapeMetrics;
+      const warningEl = document.getElementById('card-size-warning');
+      if (currentMetrics.fits) {
+        warningEl.classList.add('hidden');
+      } else {
+        warningEl.classList.remove('hidden');
+      }
+
+      document.querySelectorAll('.card-size-preset').forEach(btn => {
+        const pw = parseFloat(btn.dataset.cardW);
+        const ph = parseFloat(btn.dataset.cardH);
+        const active = Math.abs(pw - w) < 0.05 && Math.abs(ph - h) < 0.05;
+        btn.className = active
+          ? 'card-size-preset py-1.5 px-2 text-[11px] font-semibold rounded-lg border border-indigo-600 bg-indigo-50 text-indigo-700 transition'
+          : 'card-size-preset py-1.5 px-2 text-[11px] font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition';
+      });
+    }
+
+    function getExpandedEntries() {
+      const expanded = [];
+      for (const person of state.people) {
+        for (let c = 0; c < state.layout.copiesPerPerson; c++) {
+          expanded.push(person);
+        }
+      }
+      return expanded;
+    }
+
+    function buildCardFaceElement(person, isTopFace) {
+      const face = document.createElement('div');
+      face.className = `card-face ${isTopFace ? 'card-face-top' : 'card-face-bottom'}`;
+      face.style.height = `${state.layout.cardHeightCm * 10}mm`;
+      face.style.color = state.style.textColor;
+
+      // 1. Logo (strictly fixed at topOffsetMm from top edge, independent of title length)
+      if (state.logo.croppedSrc) {
+        face.style.padding = `0 ${state.style.paddingMm}mm ${state.style.paddingMm}mm ${state.style.paddingMm}mm`;
+        const img = document.createElement('img');
+        img.src = state.logo.croppedSrc;
+        img.alt = 'Logo';
+        img.className = 'card-logo-img';
+        img.style.marginTop = `${state.logo.topOffsetMm}mm`;
+        img.style.height = `${state.logo.heightMm}mm`;
+        img.style.marginBottom = `${state.logo.marginBottomMm}mm`;
+        face.appendChild(img);
+      } else {
+        face.style.padding = `${state.style.paddingMm}mm`;
+      }
+
+      // 2. Text Area (centers Name & Title in the remaining space without moving the Logo)
+      const textArea = document.createElement('div');
+      textArea.className = 'card-text-area';
+
+      // Bold Name
+      const nameSize = person.override.nameSizePt ?? state.style.nameSizePt;
+      const nameEl = document.createElement('div');
+      nameEl.className = 'card-name';
+      nameEl.style.fontSize = `${nameSize}pt`;
+      nameEl.style.lineHeight = '1.2';
+      nameEl.style.marginBottom = person.title.trim() ? '1.8mm' : '0';
+      nameEl.textContent = person.name || '（未輸入姓名）';
+      textArea.appendChild(nameEl);
+
+      // Multi-line Organization & Title
+      if (person.title && person.title.trim() !== '') {
+        const titleSize = person.override.titleSizePt ?? state.style.titleSizePt;
+        const lineHeight = person.override.lineHeight ?? state.style.lineHeight;
+        const titleEl = document.createElement('div');
+        titleEl.className = 'card-title';
+        titleEl.style.fontSize = `${titleSize}pt`;
+        titleEl.style.lineHeight = String(lineHeight);
+        titleEl.textContent = person.title;
+        textArea.appendChild(titleEl);
+      }
+
+      face.appendChild(textArea);
+      return face;
+    }
+
+    function buildTentCardElement(person, forExport = false) {
+      const card = document.createElement('div');
+      const fontClass = `card-font-${state.style.fontFamily}`;
+      const borderClass = `border-${state.layout.borderStyle}`;
+      const selectedClass = (!forExport && state.selectedPersonId === person.id) ? 'selected' : '';
+      card.className = `tent-card ${fontClass} ${borderClass} ${selectedClass}`;
+      card.style.width = `${state.layout.cardWidthCm * 10}mm`;
+      card.style.height = `${state.layout.cardHeightCm * 2 * 10}mm`;
+      card.dataset.personId = person.id;
+
+      // Crop marks overlay (shown only when border-crop-marks is active)
+      const cropLayer = document.createElement('div');
+      cropLayer.className = 'crop-mark-layer';
+      cropLayer.innerHTML = `
+        <span class="cm cm-tl"></span>
+        <span class="cm cm-tr"></span>
+        <span class="cm cm-bl"></span>
+        <span class="cm cm-br"></span>
+        <span class="cm cm-ml"></span>
+        <span class="cm cm-mr"></span>
+      `;
+      card.appendChild(cropLayer);
+
+      // Top Face (rotated 180deg) + Bottom Face (upright)
+      card.appendChild(buildCardFaceElement(person, true));
+      card.appendChild(buildCardFaceElement(person, false));
+
+      if (!forExport) {
+        card.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectPersonForFinetune(person.id);
+        });
+      }
+
+      return card;
+    }
+
+    function buildA4PageElement(pageCards, forExport = false) {
+      const metrics = getPageGridMetrics();
+      const page = document.createElement('div');
+      page.className = `a4-page ${state.layout.orientation}`;
+
+      const grid = document.createElement('div');
+      grid.className = 'a4-cards-grid';
+      const activeCols = Math.min(metrics.cols, Math.max(1, pageCards.length));
+      grid.style.gridTemplateColumns = `repeat(${activeCols}, auto)`;
+      grid.style.gap = `${metrics.gapMm}mm`;
+
+      pageCards.forEach(person => {
+        grid.appendChild(buildTentCardElement(person, forExport));
+      });
+      page.appendChild(grid);
+      return page;
+    }
+
+    function renderPreview() {
+      updateCardSizeUI();
+      const entries = getExpandedEntries();
+      const metrics = getPageGridMetrics();
+      const cardsPerPage = metrics.cardsPerPage;
+      const pages = [];
+      for (let i = 0; i < entries.length; i += cardsPerPage) {
+        pages.push(entries.slice(i, i + cardsPerPage));
+      }
+
+      elPeopleCountBadge.textContent = state.people.length;
+      elStatsSummary.textContent = `共 ${state.people.length} 位貴賓 · ${entries.length} 組桌牌 · ${pages.length} 頁 A4`;
+
+      // Update dynamic @page CSS for vector printing
+      document.getElementById('dynamic-print-style').textContent =
+        `@page { size: A4 ${state.layout.orientation}; margin: 0; }`;
+
+      elPagesContainer.innerHTML = '';
+
+      if (pages.length === 0) {
+        elPagesContainer.innerHTML = `
+          <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center max-w-md shadow-sm mt-8">
+            <div class="w-12 h-12 mx-auto rounded-full bg-slate-100 text-slate-400 flex items-center justify-center mb-3">
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4"/>
+              </svg>
+            </div>
+            <h3 class="text-sm font-bold text-slate-800">目前尚無名單資料</h3>
+            <p class="text-xs text-slate-500 mt-1">請從左側「2. 名單管理」貼上貴賓名單或新增人員。</p>
+          </div>
+        `;
+        return;
+      }
+
+      const scale = state.layout.zoom / 100;
+      // 1mm = 3.7795275591px at 96dpi
+      const MM_TO_PX = 3.7795275591;
+      const rawW = metrics.pageW * MM_TO_PX;
+      const rawH = metrics.pageH * MM_TO_PX;
+
+      pages.forEach((pageCards, pageIndex) => {
+        const wrapper = document.createElement('div');
+        wrapper.className = 'a4-page-wrapper';
+
+        // Non-printable header above each page
+        const meta = document.createElement('div');
+        meta.className = 'no-print w-full flex items-center justify-between text-[11px] text-slate-500 mb-2 px-1';
+        meta.style.width = `${Math.round(rawW * scale)}px`;
+        meta.innerHTML = `
+          <span class="font-semibold text-slate-600">第 ${pageIndex + 1} / ${pages.length} 頁（A4 ${state.layout.orientation === 'portrait' ? '直式' : '橫式'}）</span>
+          <span class="font-mono text-slate-400">單面 ${state.layout.cardWidthCm.toFixed(1)} cm × ${state.layout.cardHeightCm.toFixed(1)} cm</span>
+        `;
+        wrapper.appendChild(meta);
+
+        // Scale box maintains exact layout footprint so scrollbars work accurately
+        const scaleBox = document.createElement('div');
+        scaleBox.className = 'a4-page-scale-box';
+        scaleBox.style.width = `${rawW * scale}px`;
+        scaleBox.style.height = `${rawH * scale}px`;
+        scaleBox.style.position = 'relative';
+
+        const pageEl = buildA4PageElement(pageCards, false);
+        pageEl.style.transformOrigin = 'top left';
+        pageEl.style.transform = `scale(${scale})`;
+
+        scaleBox.appendChild(pageEl);
+        wrapper.appendChild(scaleBox);
+        elPagesContainer.appendChild(wrapper);
+      });
+    }
+
+    /* =========================================================================
+       Per-Card Instant Fine-Tuning Drawer
+       ========================================================================= */
+    function selectPersonForFinetune(personId) {
+      const personIndex = state.people.findIndex(p => p.id === personId);
+      if (personIndex === -1) {
+        closeFinetuneDrawer();
+        return;
+      }
+      state.selectedPersonId = personId;
+      const person = state.people[personIndex];
+
+      document.getElementById('finetune-person-badge').textContent = `第 ${personIndex + 1} 位`;
+      document.getElementById('ft-name').value = person.name;
+      document.getElementById('ft-title').value = person.title;
+
+      const nameSize = person.override.nameSizePt ?? state.style.nameSizePt;
+      const titleSize = person.override.titleSizePt ?? state.style.titleSizePt;
+      const lineHeight = person.override.lineHeight ?? state.style.lineHeight;
+
+      document.getElementById('ft-name-size').value = nameSize;
+      document.getElementById('ft-val-name-size').textContent = `${nameSize} pt`;
+
+      document.getElementById('ft-title-size').value = titleSize;
+      document.getElementById('ft-val-title-size').textContent = `${titleSize} pt`;
+
+      document.getElementById('ft-line-height').value = lineHeight;
+      document.getElementById('ft-val-line-height').textContent = Number(lineHeight).toFixed(2);
+
+      elFinetuneDrawer.classList.remove('hidden');
+      renderPeopleEditorCards();
+      renderPreview();
+    }
+
+    function closeFinetuneDrawer() {
+      state.selectedPersonId = null;
+      elFinetuneDrawer.classList.add('hidden');
+      renderPeopleEditorCards();
+      renderPreview();
+    }
+
+    function bindFinetuneEvents() {
+      document.getElementById('btn-finetune-close').addEventListener('click', closeFinetuneDrawer);
+
+      document.getElementById('ft-name').addEventListener('input', (e) => {
+        const p = state.people.find(x => x.id === state.selectedPersonId);
+        if (!p) return;
+        p.name = e.target.value;
+        syncListInputsFromState();
+        renderPreview();
+      });
+
+      document.getElementById('ft-title').addEventListener('input', (e) => {
+        const p = state.people.find(x => x.id === state.selectedPersonId);
+        if (!p) return;
+        p.title = e.target.value;
+        syncListInputsFromState();
+        renderPreview();
+      });
+
+      document.getElementById('ft-name-size').addEventListener('input', (e) => {
+        const p = state.people.find(x => x.id === state.selectedPersonId);
+        if (!p) return;
+        const val = parseFloat(e.target.value);
+        p.override.nameSizePt = val;
+        document.getElementById('ft-val-name-size').textContent = `${val} pt`;
+        renderPreview();
+      });
+
+      document.getElementById('ft-title-size').addEventListener('input', (e) => {
+        const p = state.people.find(x => x.id === state.selectedPersonId);
+        if (!p) return;
+        const val = parseFloat(e.target.value);
+        p.override.titleSizePt = val;
+        document.getElementById('ft-val-title-size').textContent = `${val} pt`;
+        renderPreview();
+      });
+
+      document.getElementById('ft-line-height').addEventListener('input', (e) => {
+        const p = state.people.find(x => x.id === state.selectedPersonId);
+        if (!p) return;
+        const val = parseFloat(e.target.value);
+        p.override.lineHeight = val;
+        document.getElementById('ft-val-line-height').textContent = val.toFixed(2);
+        renderPreview();
+      });
+
+      document.getElementById('btn-finetune-reset').addEventListener('click', () => {
+        const p = state.people.find(x => x.id === state.selectedPersonId);
+        if (!p) return;
+        p.override = {};
+        selectPersonForFinetune(p.id);
+        showToast('已重設為全域字體設定', 'info');
+      });
+
+      // Click empty workspace background to deselect
+      elPreviewWorkspace.addEventListener('click', (e) => {
+        if (e.target === elPreviewWorkspace || e.target === elPagesContainer) {
+          if (state.selectedPersonId) closeFinetuneDrawer();
+        }
+      });
+    }
+
+    /* =========================================================================
+       Feature 1: Logo Upload & Interactive HTML5 Canvas Cropper
+       ========================================================================= */
+    const cropper = {
+      modal: document.getElementById('cropper-modal'),
+      canvas: document.getElementById('cropper-canvas'),
+      ctx: null,
+      img: new Image(),
+      aspectRatio: null, // null = free, or numeric width/height
+      zoom: 1,
+      canvasW: 600,
+      canvasH: 400,
+      baseRect: { x: 0, y: 0, w: 0, h: 0 },
+      box: { x: 100, y: 50, w: 200, h: 200 },
+      dragMode: null, // 'move' | 'tl' | 'tr' | 'bl' | 'br'
+      dragStart: { mx: 0, my: 0, box: null },
+      handleRadius: 12,
+    };
+
+    cropper.ctx = cropper.canvas.getContext('2d');
+
+    function updateLogoUI() {
+      const thumb = document.getElementById('logo-thumb-preview');
+      const emptyText = document.getElementById('logo-empty-text');
+      const tag = document.getElementById('logo-status-tag');
+      const btnRecrop = document.getElementById('btn-recrop-logo');
+      const btnRemove = document.getElementById('btn-remove-logo');
+
+      if (state.logo.croppedSrc) {
+        thumb.src = state.logo.croppedSrc;
+        thumb.classList.remove('hidden');
+        emptyText.classList.add('hidden');
+        tag.textContent = state.logo.isDemo ? '預設範例' : '已套用自訂圖檔';
+        tag.className = state.logo.isDemo
+          ? 'text-[11px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-medium'
+          : 'text-[11px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 font-medium';
+        btnRecrop.disabled = !state.logo.originalSrc;
+        btnRemove.disabled = false;
+      } else {
+        thumb.src = '';
+        thumb.classList.add('hidden');
+        emptyText.classList.remove('hidden');
+        tag.textContent = '無 Logo';
+        tag.className = 'text-[11px] px-2 py-0.5 rounded-full bg-slate-200 text-slate-500 font-medium';
+        btnRecrop.disabled = !state.logo.originalSrc;
+        btnRemove.disabled = true;
+      }
+    }
+
+    function openCropperModal(imageDataUrl) {
+      cropper.img = new Image();
+      cropper.img.onload = () => {
+        cropper.canvas.width = cropper.canvasW;
+        cropper.canvas.height = cropper.canvasH;
+        cropper.zoom = 1;
+        document.getElementById('crop-zoom-slider').value = '1';
+        document.getElementById('crop-zoom-val').textContent = '100%';
+        setCropAspectRatio(null);
+        computeCropperBaseRect();
+        resetCropBox();
+        cropper.modal.classList.remove('hidden');
+        cropper.modal.classList.add('flex');
+        drawCropperCanvas();
+      };
+      cropper.img.onerror = () => {
+        showToast('無法讀取此圖檔，請確認檔案格式', 'error');
+      };
+      cropper.img.src = imageDataUrl;
+    }
+
+    function closeCropperModal() {
+      cropper.modal.classList.add('hidden');
+      cropper.modal.classList.remove('flex');
+    }
+
+    function computeCropperBaseRect() {
+      const pad = 24;
+      const availW = cropper.canvasW - pad * 2;
+      const availH = cropper.canvasH - pad * 2;
+      const imgRatio = cropper.img.naturalWidth / cropper.img.naturalHeight;
+      let w, h;
+      if (availW / availH > imgRatio) {
+        h = availH;
+        w = h * imgRatio;
+      } else {
+        w = availW;
+        h = w / imgRatio;
+      }
+      cropper.baseRect = {
+        x: (cropper.canvasW - w) / 2,
+        y: (cropper.canvasH - h) / 2,
+        w,
+        h
+      };
+    }
+
+    function getZoomedImageRect() {
+      const z = cropper.zoom;
+      const cx = cropper.canvasW / 2;
+      const cy = cropper.canvasH / 2;
+      const w = cropper.baseRect.w * z;
+      const h = cropper.baseRect.h * z;
+      return { x: cx - w / 2, y: cy - h / 2, w, h };
+    }
+
+    function resetCropBox() {
+      const ir = getZoomedImageRect();
+      const visX = Math.max(0, ir.x);
+      const visY = Math.max(0, ir.y);
+      const visR = Math.min(cropper.canvasW, ir.x + ir.w);
+      const visB = Math.min(cropper.canvasH, ir.y + ir.h);
+      let w = (visR - visX) * 0.88;
+      let h = (visB - visY) * 0.88;
+
+      if (cropper.aspectRatio) {
+        if (w / h > cropper.aspectRatio) {
+          w = h * cropper.aspectRatio;
+        } else {
+          h = w / cropper.aspectRatio;
+        }
+      }
+      cropper.box = {
+        x: (visX + visR - w) / 2,
+        y: (visY + visB - h) / 2,
+        w: Math.max(30, w),
+        h: Math.max(30, h),
+      };
+      drawCropperCanvas();
+    }
+
+    function setCropAspectRatio(ratio) {
+      cropper.aspectRatio = ratio;
+      document.querySelectorAll('.crop-ratio-btn').forEach(btn => {
+        const val = btn.dataset.ratio;
+        const active = (ratio === null && val === 'free') || (ratio !== null && Math.abs(parseFloat(val) - ratio) < 0.01);
+        btn.className = active
+          ? 'crop-ratio-btn px-2.5 py-1 text-xs font-semibold rounded-md border border-indigo-600 bg-indigo-50 text-indigo-700 transition'
+          : 'crop-ratio-btn px-2.5 py-1 text-xs font-semibold rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-100 transition';
+      });
+      if (ratio !== null) {
+        const cx = cropper.box.x + cropper.box.w / 2;
+        const cy = cropper.box.y + cropper.box.h / 2;
+        let nw = cropper.box.w;
+        let nh = nw / ratio;
+        if (nh > cropper.canvasH - 20) {
+          nh = cropper.canvasH - 20;
+          nw = nh * ratio;
+        }
+        if (nw > cropper.canvasW - 20) {
+          nw = cropper.canvasW - 20;
+          nh = nw / ratio;
+        }
+        cropper.box = {
+          x: Math.max(0, Math.min(cropper.canvasW - nw, cx - nw / 2)),
+          y: Math.max(0, Math.min(cropper.canvasH - nh, cy - nh / 2)),
+          w: nw,
+          h: nh
+        };
+        drawCropperCanvas();
+      }
+    }
+
+    function drawCropperCanvas() {
+      const ctx = cropper.ctx;
+      const cw = cropper.canvasW;
+      const ch = cropper.canvasH;
+      ctx.clearRect(0, 0, cw, ch);
+
+      const ir = getZoomedImageRect();
+      ctx.drawImage(cropper.img, ir.x, ir.y, ir.w, ir.h);
+
+      const b = cropper.box;
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.58)';
+      ctx.beginPath();
+      ctx.rect(0, 0, cw, ch);
+      ctx.rect(b.x, b.y, b.w, b.h);
+      ctx.fill('evenodd');
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(b.x + b.w / 3, b.y); ctx.lineTo(b.x + b.w / 3, b.y + b.h);
+      ctx.moveTo(b.x + (2 * b.w) / 3, b.y); ctx.lineTo(b.x + (2 * b.w) / 3, b.y + b.h);
+      ctx.moveTo(b.x, b.y + b.h / 3); ctx.lineTo(b.x + b.w, b.y + b.h / 3);
+      ctx.moveTo(b.x, b.y + (2 * b.h) / 3); ctx.lineTo(b.x + b.w, b.y + (2 * b.h) / 3);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(b.x, b.y, b.w, b.h);
+
+      const handles = [
+        [b.x, b.y],
+        [b.x + b.w, b.y],
+        [b.x, b.y + b.h],
+        [b.x + b.w, b.y + b.h],
+      ];
+      handles.forEach(([hx, hy]) => {
+        ctx.fillStyle = '#4f46e5';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(hx, hy, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      });
+    }
+
+    function getCanvasPointerPos(e) {
+      const rect = cropper.canvas.getBoundingClientRect();
+      const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+      const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+      return {
+        x: (clientX - rect.left) * (cropper.canvasW / rect.width),
+        y: (clientY - rect.top) * (cropper.canvasH / rect.height),
+      };
+    }
+
+    function detectCropHit(x, y) {
+      const b = cropper.box;
+      const r = cropper.handleRadius;
+      const dist = (ax, ay) => Math.hypot(x - ax, y - ay);
+      if (dist(b.x, b.y) <= r) return 'tl';
+      if (dist(b.x + b.w, b.y) <= r) return 'tr';
+      if (dist(b.x, b.y + b.h) <= r) return 'bl';
+      if (dist(b.x + b.w, b.y + b.h) <= r) return 'br';
+      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return 'move';
+      return null;
+    }
+
+    function handleCropPointerDown(e) {
+      const pos = getCanvasPointerPos(e);
+      const hit = detectCropHit(pos.x, pos.y);
+      if (!hit) return;
+      e.preventDefault();
+      cropper.dragMode = hit;
+      cropper.dragStart = {
+        mx: pos.x,
+        my: pos.y,
+        box: { ...cropper.box }
+      };
+    }
+
+    function handleCropPointerMove(e) {
+      const pos = getCanvasPointerPos(e);
+      if (!cropper.dragMode) {
+        const hit = detectCropHit(pos.x, pos.y);
+        const cursors = { tl: 'nwse-resize', br: 'nwse-resize', tr: 'nesw-resize', bl: 'nesw-resize', move: 'move' };
+        cropper.canvas.style.cursor = cursors[hit] || 'default';
+        return;
+      }
+      e.preventDefault();
+      const dx = pos.x - cropper.dragStart.mx;
+      const dy = pos.y - cropper.dragStart.my;
+      const sb = cropper.dragStart.box;
+      const minSize = 28;
+      let { x, y, w, h } = sb;
+
+      if (cropper.dragMode === 'move') {
+        x = Math.max(0, Math.min(cropper.canvasW - w, sb.x + dx));
+        y = Math.max(0, Math.min(cropper.canvasH - h, sb.y + dy));
+      } else {
+        let anchorX, anchorY, rawW, rawH;
+        if (cropper.dragMode === 'br') {
+          anchorX = sb.x; anchorY = sb.y;
+          rawW = sb.w + dx; rawH = sb.h + dy;
+        } else if (cropper.dragMode === 'tr') {
+          anchorX = sb.x; anchorY = sb.y + sb.h;
+          rawW = sb.w + dx; rawH = sb.h - dy;
+        } else if (cropper.dragMode === 'bl') {
+          anchorX = sb.x + sb.w; anchorY = sb.y;
+          rawW = sb.w - dx; rawH = sb.h + dy;
+        } else if (cropper.dragMode === 'tl') {
+          anchorX = sb.x + sb.w; anchorY = sb.y + sb.h;
+          rawW = sb.w - dx; rawH = sb.h - dy;
+        }
+
+        w = Math.max(minSize, rawW);
+        h = Math.max(minSize, rawH);
+
+        if (cropper.aspectRatio) {
+          h = w / cropper.aspectRatio;
+          if (h < minSize) {
+            h = minSize;
+            w = h * cropper.aspectRatio;
+          }
+        }
+
+        if (cropper.dragMode === 'br') {
+          w = Math.min(w, cropper.canvasW - anchorX);
+          h = cropper.aspectRatio ? w / cropper.aspectRatio : Math.min(h, cropper.canvasH - anchorY);
+          if (anchorY + h > cropper.canvasH) {
+            h = cropper.canvasH - anchorY;
+            if (cropper.aspectRatio) w = h * cropper.aspectRatio;
+          }
+          x = anchorX; y = anchorY;
+        } else if (cropper.dragMode === 'tr') {
+          w = Math.min(w, cropper.canvasW - anchorX);
+          h = cropper.aspectRatio ? w / cropper.aspectRatio : Math.min(h, anchorY);
+          if (anchorY - h < 0) {
+            h = anchorY;
+            if (cropper.aspectRatio) w = h * cropper.aspectRatio;
+          }
+          x = anchorX; y = anchorY - h;
+        } else if (cropper.dragMode === 'bl') {
+          w = Math.min(w, anchorX);
+          h = cropper.aspectRatio ? w / cropper.aspectRatio : Math.min(h, cropper.canvasH - anchorY);
+          if (anchorY + h > cropper.canvasH) {
+            h = cropper.canvasH - anchorY;
+            if (cropper.aspectRatio) w = h * cropper.aspectRatio;
+          }
+          x = anchorX - w; y = anchorY;
+        } else if (cropper.dragMode === 'tl') {
+          w = Math.min(w, anchorX);
+          h = cropper.aspectRatio ? w / cropper.aspectRatio : Math.min(h, anchorY);
+          if (anchorY - h < 0) {
+            h = anchorY;
+            if (cropper.aspectRatio) w = h * cropper.aspectRatio;
+          }
+          x = anchorX - w; y = anchorY - h;
+        }
+      }
+
+      cropper.box = { x, y, w, h };
+      drawCropperCanvas();
+    }
+
+    function handleCropPointerUp() {
+      cropper.dragMode = null;
+    }
+
+    function applyLogoCrop() {
+      const ir = getZoomedImageRect();
+      const b = cropper.box;
+
+      const scaleX = cropper.img.naturalWidth / ir.w;
+      const scaleY = cropper.img.naturalHeight / ir.h;
+
+      const srcX = (b.x - ir.x) * scaleX;
+      const srcY = (b.y - ir.y) * scaleY;
+      const srcW = b.w * scaleX;
+      const srcH = b.h * scaleY;
+
+      const maxDim = 1200;
+      let outW = Math.round(srcW);
+      let outH = Math.round(srcH);
+      if (outW > maxDim || outH > maxDim) {
+        const ratio = Math.min(maxDim / outW, maxDim / outH);
+        outW = Math.round(outW * ratio);
+        outH = Math.round(outH * ratio);
+      }
+      outW = Math.max(10, outW);
+      outH = Math.max(10, outH);
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = outW;
+      outCanvas.height = outH;
+      const outCtx = outCanvas.getContext('2d');
+      outCtx.drawImage(cropper.img, srcX, srcY, srcW, srcH, 0, 0, outW, outH);
+
+      state.logo.croppedSrc = outCanvas.toDataURL('image/png');
+      state.logo.isDemo = false;
+      updateLogoUI();
+      renderPreview();
+      closeCropperModal();
+      showToast('已套用裁切後的 Logo', 'success');
+    }
+
+    function handleLogoFile(file) {
+      if (!file) return;
+      if (!file.type.startsWith('image/')) {
+        showToast('請上傳有效的圖片檔案（PNG / JPG / WebP / SVG）', 'error');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        state.logo.originalSrc = ev.target.result;
+        openCropperModal(state.logo.originalSrc);
+      };
+      reader.readAsDataURL(file);
+    }
+
+    function bindLogoEvents() {
+      const dropzone = document.getElementById('logo-dropzone');
+      const fileInput = document.getElementById('logo-file-input');
+
+      dropzone.addEventListener('click', () => fileInput.click());
+      fileInput.addEventListener('change', (e) => {
+        if (e.target.files[0]) handleLogoFile(e.target.files[0]);
+        fileInput.value = '';
+      });
+
+      dropzone.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        dropzone.classList.add('border-indigo-500', 'bg-indigo-50');
+      });
+      dropzone.addEventListener('dragleave', () => {
+        dropzone.classList.remove('border-indigo-500', 'bg-indigo-50');
+      });
+      dropzone.addEventListener('drop', (e) => {
+        e.preventDefault();
+        dropzone.classList.remove('border-indigo-500', 'bg-indigo-50');
+        if (e.dataTransfer.files[0]) handleLogoFile(e.dataTransfer.files[0]);
+      });
+
+      document.getElementById('btn-recrop-logo').addEventListener('click', () => {
+        if (state.logo.originalSrc) openCropperModal(state.logo.originalSrc);
+      });
+
+      document.getElementById('btn-restore-logo').addEventListener('click', restoreDefaultLogo);
+
+      document.getElementById('btn-remove-logo').addEventListener('click', () => {
+        state.logo.croppedSrc = null;
+        updateLogoUI();
+        renderPreview();
+        showToast('已隱藏桌牌上的 Logo', 'info');
+      });
+
+      document.getElementById('input-logo-height').addEventListener('input', (e) => {
+        state.logo.heightMm = parseFloat(e.target.value);
+        document.getElementById('val-logo-height').textContent = `${state.logo.heightMm} mm`;
+        renderPreview();
+      });
+
+      document.getElementById('input-logo-top').addEventListener('input', (e) => {
+        state.logo.topOffsetMm = parseFloat(e.target.value);
+        document.getElementById('val-logo-top').textContent = `${state.logo.topOffsetMm} mm`;
+        renderPreview();
+      });
+
+      document.getElementById('input-logo-margin').addEventListener('input', (e) => {
+        state.logo.marginBottomMm = parseFloat(e.target.value);
+        document.getElementById('val-logo-margin').textContent = `${state.logo.marginBottomMm} mm`;
+        renderPreview();
+      });
+
+      document.getElementById('btn-crop-close').addEventListener('click', closeCropperModal);
+      document.getElementById('btn-crop-cancel').addEventListener('click', closeCropperModal);
+      document.getElementById('btn-crop-reset').addEventListener('click', resetCropBox);
+      document.getElementById('btn-crop-apply').addEventListener('click', applyLogoCrop);
+
+      document.getElementById('crop-zoom-slider').addEventListener('input', (e) => {
+        cropper.zoom = parseFloat(e.target.value);
+        document.getElementById('crop-zoom-val').textContent = `${Math.round(cropper.zoom * 100)}%`;
+        drawCropperCanvas();
+      });
+
+      document.querySelectorAll('.crop-ratio-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const val = btn.dataset.ratio;
+          setCropAspectRatio(val === 'free' ? null : parseFloat(val));
+        });
+      });
+
+      cropper.canvas.addEventListener('mousedown', handleCropPointerDown);
+      window.addEventListener('mousemove', handleCropPointerMove);
+      window.addEventListener('mouseup', handleCropPointerUp);
+
+      cropper.canvas.addEventListener('touchstart', handleCropPointerDown, { passive: false });
+      window.addEventListener('touchmove', handleCropPointerMove, { passive: false });
+      window.addEventListener('touchend', handleCropPointerUp);
+    }
+
+    /* =========================================================================
+       Feature 2: Comma-Safe Name List Input & Management (3 Modes)
+       ========================================================================= */
+    function parseBlankLineBlocks(rawText) {
+      const normalized = rawText.replace(/\r\n/g, '\n').trim();
+      if (!normalized) return [];
+      const blocks = normalized.split(/\n\s*\n+/);
+      const parsed = [];
+      for (const block of blocks) {
+        const lines = block.split('\n').map(l => l.trimEnd()).filter((l, idx) => idx === 0 ? l.trim() !== '' : true);
+        if (lines.length === 0) continue;
+        const name = lines[0].trim();
+        const title = lines.slice(1).join('\n').trim();
+        if (name || title) {
+          parsed.push({ id: generateId(), name, title, override: {} });
+        }
+      }
+      return parsed;
+    }
+
+    function parseDelimitedText(rawText, delimiterType) {
+      const normalized = rawText.replace(/\r\n/g, '\n').trim();
+      if (!normalized) return [];
+      const sepMap = { tab: '\t', pipe: '|', semicolon: ';' };
+      const sep = sepMap[delimiterType] || '\t';
+
+      const lines = normalized.split('\n').filter(l => l.trim() !== '');
+      const parsed = [];
+      for (const line of lines) {
+        const idx = line.indexOf(sep);
+        let name = '';
+        let title = '';
+        if (idx === -1) {
+          name = line.trim();
+        } else {
+          name = line.slice(0, idx).trim();
+          title = line.slice(idx + sep.length).trim();
+          title = title.replace(/\\n/g, '\n').replace(/\s*\/\/\s*/g, '\n');
+        }
+        if (name || title) {
+          parsed.push({ id: generateId(), name, title, override: {} });
+        }
+      }
+      return parsed;
+    }
+
+    function syncListInputsFromState() {
+      const blockText = state.people
+        .map(p => p.title ? `${p.name}\n${p.title}` : p.name)
+        .join('\n\n');
+      document.getElementById('textarea-blocks').value = blockText;
+
+      const delimType = document.getElementById('select-delimiter').value;
+      const sepMap = { tab: '\t', pipe: ' | ', semicolon: ' ; ' };
+      const sep = sepMap[delimType] || '\t';
+      const delimText = state.people
+        .map(p => {
+          const singleLineTitle = (p.title || '').replace(/\n/g, '//');
+          return singleLineTitle ? `${p.name}${sep}${singleLineTitle}` : p.name;
+        })
+        .join('\n');
+      document.getElementById('textarea-delimiter').value = delimText;
+
+      renderPeopleEditorCards();
+    }
+
+    function renderPeopleEditorCards() {
+      const container = document.getElementById('people-cards-container');
+      container.innerHTML = '';
+
+      if (state.people.length === 0) {
+        container.innerHTML = `<div class="text-center py-6 text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-300">目前沒有任何貴賓資料</div>`;
+        return;
+      }
+
+      state.people.forEach((person, idx) => {
+        const card = document.createElement('div');
+        const isSelected = state.selectedPersonId === person.id;
+        card.className = `p-3 rounded-xl border transition space-y-2 ${isSelected ? 'border-indigo-400 bg-indigo-50/40' : 'border-slate-200 bg-white'}`;
+
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-bold text-slate-500">#${idx + 1}</span>
+            <div class="flex items-center gap-1">
+              <button type="button" data-action="locate" class="px-2 py-0.5 text-[11px] font-medium text-indigo-700 bg-indigo-50 hover:bg-indigo-100 rounded transition" title="在預覽中微調">微調</button>
+              <button type="button" data-action="up" ${idx === 0 ? 'disabled' : ''} class="p-1 text-slate-500 hover:bg-slate-100 rounded disabled:opacity-30" title="上移">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 15l7-7 7 7"/></svg>
+              </button>
+              <button type="button" data-action="down" ${idx === state.people.length - 1 ? 'disabled' : ''} class="p-1 text-slate-500 hover:bg-slate-100 rounded disabled:opacity-30" title="下移">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7"/></svg>
+              </button>
+              <button type="button" data-action="duplicate" class="p-1 text-slate-500 hover:bg-slate-100 rounded" title="複製">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+              </button>
+              <button type="button" data-action="delete" class="p-1 text-rose-500 hover:bg-rose-50 rounded" title="刪除">
+                <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+              </button>
+            </div>
+          </div>
+          <input type="text" class="person-name-input w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-800 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="貴賓姓名">
+          <textarea rows="3" class="person-title-input w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-700 leading-relaxed focus:ring-2 focus:ring-indigo-500 outline-none resize-y" placeholder="單位及職稱（可多行）"></textarea>
+        `;
+
+        const nameInput = card.querySelector('.person-name-input');
+        const titleInput = card.querySelector('.person-title-input');
+        nameInput.value = person.name;
+        titleInput.value = person.title;
+
+        nameInput.addEventListener('input', (e) => {
+          person.name = e.target.value;
+          if (state.selectedPersonId === person.id) {
+            document.getElementById('ft-name').value = person.name;
+          }
+          renderPreview();
+        });
+
+        titleInput.addEventListener('input', (e) => {
+          person.title = e.target.value;
+          if (state.selectedPersonId === person.id) {
+            document.getElementById('ft-title').value = person.title;
+          }
+          renderPreview();
+        });
+
+        card.querySelector('[data-action="locate"]').addEventListener('click', () => {
+          selectPersonForFinetune(person.id);
+          const target = elPagesContainer.querySelector(`[data-person-id="${person.id}"]`);
+          if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        });
+
+        card.querySelector('[data-action="up"]').addEventListener('click', () => {
+          if (idx === 0) return;
+          [state.people[idx - 1], state.people[idx]] = [state.people[idx], state.people[idx - 1]];
+          syncListInputsFromState();
+          renderPreview();
+        });
+
+        card.querySelector('[data-action="down"]').addEventListener('click', () => {
+          if (idx >= state.people.length - 1) return;
+          [state.people[idx], state.people[idx + 1]] = [state.people[idx + 1], state.people[idx]];
+          syncListInputsFromState();
+          renderPreview();
+        });
+
+        card.querySelector('[data-action="duplicate"]').addEventListener('click', () => {
+          const copy = {
+            id: generateId(),
+            name: person.name,
+            title: person.title,
+            override: { ...person.override }
+          };
+          state.people.splice(idx + 1, 0, copy);
+          syncListInputsFromState();
+          renderPreview();
+          showToast('已複製貴賓項目', 'info');
+        });
+
+        card.querySelector('[data-action="delete"]').addEventListener('click', () => {
+          state.people.splice(idx, 1);
+          if (state.selectedPersonId === person.id) closeFinetuneDrawer();
+          syncListInputsFromState();
+          renderPreview();
+        });
+
+        container.appendChild(card);
+      });
+    }
+
+    function bindListEvents() {
+      document.querySelectorAll('.list-subtab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const target = btn.dataset.listTab;
+          document.querySelectorAll('.list-subtab').forEach(b => {
+            const active = b.dataset.listTab === target;
+            b.className = active
+              ? 'list-subtab py-1.5 px-2 text-[11px] font-semibold rounded-lg bg-white text-indigo-700 shadow-sm transition'
+              : 'list-subtab py-1.5 px-2 text-[11px] font-semibold rounded-lg text-slate-600 hover:text-slate-900 transition';
+          });
+          document.querySelectorAll('.list-mode-panel').forEach(p => p.classList.add('hidden'));
+          document.getElementById(`list-mode-${target}`).classList.remove('hidden');
+          syncListInputsFromState();
+        });
+      });
+
+      document.getElementById('select-delimiter').addEventListener('change', () => {
+        syncListInputsFromState();
+      });
+
+      document.getElementById('btn-apply-blocks').addEventListener('click', () => {
+        const parsed = parseBlankLineBlocks(document.getElementById('textarea-blocks').value);
+        if (parsed.length === 0) {
+          showToast('請輸入至少一位貴賓資料', 'warning');
+          return;
+        }
+        state.people = parsed;
+        closeFinetuneDrawer();
+        syncListInputsFromState();
+        renderPreview();
+        showToast(`已更新名單，共 ${parsed.length} 位貴賓`, 'success');
+      });
+
+      document.getElementById('btn-append-blocks').addEventListener('click', () => {
+        const parsed = parseBlankLineBlocks(document.getElementById('textarea-blocks').value);
+        if (parsed.length === 0) {
+          showToast('沒有可附加的名單內容', 'warning');
+          return;
+        }
+        state.people.push(...parsed);
+        syncListInputsFromState();
+        renderPreview();
+        showToast(`已附加 ${parsed.length} 位貴賓至名單`, 'success');
+      });
+
+      document.getElementById('btn-apply-delimiter').addEventListener('click', () => {
+        const delim = document.getElementById('select-delimiter').value;
+        const parsed = parseDelimitedText(document.getElementById('textarea-delimiter').value, delim);
+        if (parsed.length === 0) {
+          showToast('未解析到有效名單，請確認分隔符號是否正確', 'warning');
+          return;
+        }
+        state.people = parsed;
+        closeFinetuneDrawer();
+        syncListInputsFromState();
+        renderPreview();
+        showToast(`已解析並更新 ${parsed.length} 位貴賓`, 'success');
+      });
+
+      document.getElementById('btn-append-delimiter').addEventListener('click', () => {
+        const delim = document.getElementById('select-delimiter').value;
+        const parsed = parseDelimitedText(document.getElementById('textarea-delimiter').value, delim);
+        if (parsed.length === 0) {
+          showToast('未解析到有效名單，請確認分隔符號是否正確', 'warning');
+          return;
+        }
+        state.people.push(...parsed);
+        syncListInputsFromState();
+        renderPreview();
+        showToast(`已附加 ${parsed.length} 位貴賓至名單`, 'success');
+      });
+
+      document.getElementById('btn-add-person').addEventListener('click', () => {
+        const newPerson = {
+          id: generateId(),
+          name: '新貴賓姓名',
+          title: '單位名稱\n職稱',
+          override: {}
+        };
+        state.people.push(newPerson);
+        syncListInputsFromState();
+        renderPreview();
+        selectPersonForFinetune(newPerson.id);
+      });
+
+      document.getElementById('btn-clear-all-list').addEventListener('click', () => {
+        if (state.people.length === 0) return;
+        openConfirmModal('清空全部名單', '確定要移除目前清單中的所有貴賓資料嗎？此操作無法復原。', () => {
+          state.people = [];
+          closeFinetuneDrawer();
+          syncListInputsFromState();
+          renderPreview();
+          showToast('已清空全部名單', 'info');
+        });
+      });
+    }
+
+    /* =========================================================================
+       Feature 3: Global Layout, Card Size, Typography & Zoom Controls
+       ========================================================================= */
+    function setZoom(newZoom) {
+      state.layout.zoom = Math.max(40, Math.min(120, Math.round(newZoom)));
+      document.getElementById('input-zoom').value = state.layout.zoom;
+      document.getElementById('val-zoom').textContent = `${state.layout.zoom}%`;
+      renderPreview();
+    }
+
+    function fitPreviewToWidth() {
+      const availW = elPreviewWorkspace.clientWidth - 64;
+      const MM_TO_PX = 3.7795275591;
+      const pagePxW = (state.layout.orientation === 'portrait' ? 210 : 297) * MM_TO_PX;
+      const ideal = Math.floor((availW / pagePxW) * 100 / 5) * 5;
+      setZoom(Math.max(40, Math.min(105, ideal)));
+    }
+
+    function bindStyleAndNavigationEvents() {
+      // Main Sidebar Section Tabs
+      document.querySelectorAll('.sidebar-tab').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const sec = btn.dataset.section;
+          document.querySelectorAll('.sidebar-tab').forEach(b => {
+            const active = b.dataset.section === sec;
+            b.className = active
+              ? 'sidebar-tab flex-1 py-2.5 px-2 text-xs font-semibold rounded-t-lg border-b-2 transition flex items-center justify-center gap-1.5 border-indigo-600 text-indigo-700 bg-white'
+              : 'sidebar-tab flex-1 py-2.5 px-2 text-xs font-semibold rounded-t-lg border-b-2 transition flex items-center justify-center gap-1.5 border-transparent text-slate-600 hover:text-slate-900 hover:bg-white/60';
+          });
+          document.querySelectorAll('.sidebar-panel').forEach(p => p.classList.add('hidden'));
+          document.getElementById(`panel-${sec}`).classList.remove('hidden');
+        });
+      });
+
+      // Mobile Sidebar Drawer
+      const sidebar = document.getElementById('left-sidebar');
+      const backdrop = document.getElementById('mobile-sidebar-backdrop');
+      const toggleSidebar = (open) => {
+        if (open) {
+          sidebar.classList.remove('-translate-x-full');
+          backdrop.classList.remove('hidden');
+        } else {
+          sidebar.classList.add('-translate-x-full');
+          backdrop.classList.add('hidden');
+        }
+      };
+      document.getElementById('btn-mobile-sidebar').addEventListener('click', () => {
+        toggleSidebar(sidebar.classList.contains('-translate-x-full'));
+      });
+      backdrop.addEventListener('click', () => toggleSidebar(false));
+
+      // Card Size Inputs & Presets
+      const inputCardW = document.getElementById('input-card-width');
+      const inputCardH = document.getElementById('input-card-height');
+
+      const applyCardSize = (wVal, hVal, clampInputs = false) => {
+        const w = Math.max(5.0, Math.min(28.0, Math.round(wVal * 10) / 10));
+        const h = Math.max(4.0, Math.min(14.5, Math.round(hVal * 10) / 10));
+        state.layout.cardWidthCm = w;
+        state.layout.cardHeightCm = h;
+        if (clampInputs) {
+          inputCardW.value = w.toFixed(1);
+          inputCardH.value = h.toFixed(1);
+        }
+        renderPreview();
+      };
+
+      inputCardW.addEventListener('input', (e) => {
+        const val = parseFloat(e.target.value);
+        if (!Number.isNaN(val) && val >= 5 && val <= 28) {
+          applyCardSize(val, state.layout.cardHeightCm, false);
+        }
+      });
+      inputCardW.addEventListener('change', (e) => {
+        const val = parseFloat(e.target.value);
+        applyCardSize(Number.isNaN(val) ? 13.0 : val, state.layout.cardHeightCm, true);
+      });
+
+      inputCardH.addEventListener('input', (e) => {
+        const val = parseFloat(e.target.value);
+        if (!Number.isNaN(val) && val >= 4 && val <= 14.5) {
+          applyCardSize(state.layout.cardWidthCm, val, false);
+        }
+      });
+      inputCardH.addEventListener('change', (e) => {
+        const val = parseFloat(e.target.value);
+        applyCardSize(state.layout.cardWidthCm, Number.isNaN(val) ? 7.8 : val, true);
+      });
+
+      document.querySelectorAll('.card-size-preset').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const w = parseFloat(btn.dataset.cardW);
+          const h = parseFloat(btn.dataset.cardH);
+          applyCardSize(w, h, true);
+          showToast(`已切換桌牌尺寸為 ${w.toFixed(1)} × ${h.toFixed(1)} cm`, 'info');
+        });
+      });
+
+      // Orientation Buttons
+      document.querySelectorAll('.orientation-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.layout.orientation = btn.dataset.orientation;
+          document.querySelectorAll('.orientation-btn').forEach(b => {
+            const active = b.dataset.orientation === state.layout.orientation;
+            b.className = active
+              ? 'orientation-btn flex flex-col items-center gap-1.5 p-2.5 rounded-lg border-2 border-indigo-600 bg-indigo-50/70 text-indigo-800 transition'
+              : 'orientation-btn flex flex-col items-center gap-1.5 p-2.5 rounded-lg border-2 border-slate-200 bg-white text-slate-600 hover:border-slate-300 transition';
+          });
+          fitPreviewToWidth();
+        });
+      });
+
+      // Copies per person
+      document.querySelectorAll('.copies-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          state.layout.copiesPerPerson = parseInt(btn.dataset.copies, 10);
+          document.querySelectorAll('.copies-btn').forEach(b => {
+            const active = parseInt(b.dataset.copies, 10) === state.layout.copiesPerPerson;
+            b.className = active
+              ? 'copies-btn py-1.5 px-2 text-xs font-semibold rounded-lg border border-indigo-600 bg-indigo-50 text-indigo-700 transition'
+              : 'copies-btn py-1.5 px-2 text-xs font-semibold rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50 transition';
+          });
+          renderPreview();
+        });
+      });
+
+      // Border Style
+      document.getElementById('select-border-style').addEventListener('change', (e) => {
+        state.layout.borderStyle = e.target.value;
+        renderPreview();
+      });
+
+      // Font Family
+      document.getElementById('select-font-family').addEventListener('change', (e) => {
+        state.style.fontFamily = e.target.value;
+        renderPreview();
+      });
+
+      // Global Sliders
+      document.getElementById('input-name-size').addEventListener('input', (e) => {
+        state.style.nameSizePt = parseFloat(e.target.value);
+        document.getElementById('val-name-size').textContent = `${state.style.nameSizePt} pt`;
+        renderPreview();
+      });
+
+      document.getElementById('input-title-size').addEventListener('input', (e) => {
+        state.style.titleSizePt = parseFloat(e.target.value);
+        document.getElementById('val-title-size').textContent = `${state.style.titleSizePt} pt`;
+        renderPreview();
+      });
+
+      document.getElementById('input-line-height').addEventListener('input', (e) => {
+        state.style.lineHeight = parseFloat(e.target.value);
+        document.getElementById('val-line-height').textContent = state.style.lineHeight.toFixed(2);
+        renderPreview();
+      });
+
+      document.getElementById('input-card-padding').addEventListener('input', (e) => {
+        state.style.paddingMm = parseFloat(e.target.value);
+        document.getElementById('val-card-padding').textContent = `${state.style.paddingMm} mm`;
+        renderPreview();
+      });
+
+      document.getElementById('input-text-color').addEventListener('input', (e) => {
+        state.style.textColor = e.target.value;
+        document.getElementById('val-text-color').textContent = state.style.textColor.toUpperCase();
+        renderPreview();
+      });
+
+      // Zoom Controls
+      document.getElementById('input-zoom').addEventListener('input', (e) => setZoom(parseInt(e.target.value, 10)));
+      document.getElementById('btn-zoom-out').addEventListener('click', () => setZoom(state.layout.zoom - 10));
+      document.getElementById('btn-zoom-in').addEventListener('click', () => setZoom(state.layout.zoom + 10));
+      document.getElementById('btn-zoom-fit').addEventListener('click', fitPreviewToWidth);
+    }
+
+    /* =========================================================================
+       Feature 4: High-Resolution True-to-Scale PDF Export & Vector Print
+       ========================================================================= */
+    async function exportPdfFile() {
+      const entries = getExpandedEntries();
+      if (entries.length === 0) {
+        showToast('請先加入至少一位貴賓名單再匯出 PDF', 'warning');
+        return;
+      }
+
+      if (typeof html2canvas === 'undefined' || typeof window.jspdf === 'undefined') {
+        showToast('PDF 函式庫尚未載入完成，請稍後再試或使用「向量列印」', 'error');
+        return;
+      }
+
+      const progressModal = document.getElementById('pdf-progress-modal');
+      const progressText = document.getElementById('pdf-progress-text');
+      const progressBar = document.getElementById('pdf-progress-bar');
+      const stage = document.getElementById('pdf-export-stage');
+
+      try {
+        progressModal.classList.remove('hidden');
+        progressModal.classList.add('flex');
+        progressBar.style.width = '5%';
+        progressText.textContent = '正在建立 1:1 頁面版面...';
+
+        if (document.fonts && document.fonts.ready) {
+          await document.fonts.ready;
+        }
+
+        const isPortrait = state.layout.orientation === 'portrait';
+        const metrics = getPageGridMetrics();
+        const pageW = metrics.pageW;
+        const pageH = metrics.pageH;
+        const cardsPerPage = metrics.cardsPerPage;
+
+        const pages = [];
+        for (let i = 0; i < entries.length; i += cardsPerPage) {
+          pages.push(entries.slice(i, i + cardsPerPage));
+        }
+
+        const { jsPDF } = window.jspdf;
+        const pdf = new jsPDF({
+          orientation: isPortrait ? 'portrait' : 'landscape',
+          unit: 'mm',
+          format: 'a4',
+          compress: true,
+        });
+
+        stage.innerHTML = '';
+
+        for (let i = 0; i < pages.length; i++) {
+          progressText.textContent = `正在渲染第 ${i + 1} / ${pages.length} 頁...`;
+          progressBar.style.width = `${Math.round(((i + 0.5) / pages.length) * 90)}%`;
+
+          stage.innerHTML = '';
+          const pageEl = buildA4PageElement(pages[i], true);
+          stage.appendChild(pageEl);
+
+          await new Promise(r => setTimeout(r, 60));
+
+          const canvas = await html2canvas(pageEl, {
+            scale: 3,
+            useCORS: true,
+            allowTaint: true,
+            backgroundColor: '#ffffff',
+            logging: false,
+            scrollX: 0,
+            scrollY: 0,
+          });
+
+          const imgData = canvas.toDataURL('image/jpeg', 0.96);
+          if (i > 0) {
+            pdf.addPage('a4', isPortrait ? 'portrait' : 'landscape');
+          }
+          pdf.addImage(imgData, 'JPEG', 0, 0, pageW, pageH, undefined, 'FAST');
+          progressBar.style.width = `${Math.round(((i + 1) / pages.length) * 95)}%`;
+        }
+
+        progressText.textContent = '正在封裝並下載 PDF 檔案...';
+        progressBar.style.width = '100%';
+
+        const now = new Date();
+        const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+        pdf.save(`桌牌_A4_${ymd}.pdf`);
+
+        showToast(`已成功匯出 PDF（共 ${pages.length} 頁）`, 'success');
+      } catch (err) {
+        console.error('PDF Export Error:', err);
+        showToast('匯出 PDF 時發生錯誤，建議改用「向量列印 / 另存 PDF」', 'error');
+      } finally {
+        stage.innerHTML = '';
+        setTimeout(() => {
+          progressModal.classList.add('hidden');
+          progressModal.classList.remove('flex');
+        }, 250);
+      }
+    }
+
+    function triggerVectorPrint() {
+      if (state.people.length === 0) {
+        showToast('請先加入至少一位貴賓名單再列印', 'warning');
+        return;
+      }
+      document.getElementById('dynamic-print-style').textContent =
+        `@page { size: A4 ${state.layout.orientation}; margin: 0; }`;
+      window.print();
+    }
+
+    /* =========================================================================
+       Bootstrap Application
+       ========================================================================= */
+    window.addEventListener('DOMContentLoaded', () => {
+      bindLogoEvents();
+      bindListEvents();
+      bindStyleAndNavigationEvents();
+      bindFinetuneEvents();
+
+      document.getElementById('btn-export-pdf').addEventListener('click', exportPdfFile);
+      document.getElementById('btn-vector-print').addEventListener('click', triggerVectorPrint);
+
+      syncListInputsFromState();
+      initDefaultLogo();
+      fitPreviewToWidth();
+    });
+  </script>
+</body>
+</html>
